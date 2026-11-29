@@ -2371,20 +2371,22 @@ export default function App() {
         } w-full md:w-[350px] lg:w-[390px] shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800`}
       >
         {/* Sidebar Header */}
-        <header className="h-14 px-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <header className="h-14 px-4 sanvad-glass border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowProfileModal(true)}
-            className="flex items-center gap-2.5 min-w-0 rounded-xl py-1 pr-2 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0 rounded-2xl py-1 pr-2.5 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
             title="Edit profile & photo"
           >
-            <Avatar
-              src={currentUser.photoUrl}
-              name={currentUser.displayName}
-              size="sm"
-              isOnline
-              showPresence
-            />
+            <div className="p-0.5 rounded-full bg-gradient-to-tr from-teal-500/40 via-emerald-500/30 to-sky-500/40">
+              <Avatar
+                src={currentUser.photoUrl}
+                name={currentUser.displayName}
+                size="sm"
+                isOnline
+                showPresence
+              />
+            </div>
             <div className="min-w-0 text-left">
               <p className="font-display text-sm font-bold truncate leading-tight">
                 {currentUser.displayName}
@@ -2430,7 +2432,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowNewChat({ open: true, tab: 'direct' })}
-              className="min-w-[36px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="min-w-[36px] min-h-[38px] flex items-center justify-center rounded-xl sanvad-accent-text hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               title="New chat or group"
               aria-label="New chat or group"
             >
@@ -2469,35 +2471,37 @@ export default function App() {
         </header>
 
         {/* Desktop Sidebar Mode Switcher (Chats / Feed / Status / Secrets / Friends) */}
-        <div className="hidden md:grid grid-cols-5 gap-1 px-3.5 pt-2.5 pb-1 shrink-0">
-          {(
-            [
-              { id: 'chats', label: 'Chats' },
-              { id: 'feed', label: 'Feed' },
-              { id: 'status', label: 'Status' },
-              { id: 'secrets', label: 'Secrets' },
-              { id: 'people', label: 'Friends' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setMobileTab(item.id)}
-              className={`min-h-[34px] px-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                mobileTab === item.id
-                  ? 'sanvad-accent-bg shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="hidden md:block px-3.5 pt-2.5 pb-1 shrink-0">
+          <div className="grid grid-cols-5 gap-1 p-1 rounded-2xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70">
+            {(
+              [
+                { id: 'chats', label: 'Chats' },
+                { id: 'feed', label: 'Feed' },
+                { id: 'status', label: 'Status' },
+                { id: 'secrets', label: 'Secrets' },
+                { id: 'people', label: 'Friends' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setMobileTab(item.id)}
+                className={`min-h-[32px] px-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  mobileTab === item.id
+                    ? 'sanvad-accent-bg'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700/60'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Search & Filter */}
         {mobileTab === 'chats' && (
-          <div className="px-3.5 pt-3 pb-2 space-y-2.5 shrink-0">
-            <div className="flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 px-3">
+          <div className="px-3.5 pt-2.5 pb-2 space-y-2.5 shrink-0">
+            <div className="flex items-center rounded-2xl bg-slate-100/90 dark:bg-slate-800/85 border border-slate-200/70 dark:border-slate-700/70 focus-within:border-teal-500/60 focus-within:ring-2 focus-within:ring-teal-500/15 px-3 transition-all">
               <Search className="w-4 h-4 text-slate-400 shrink-0" />
               <input
                 type="text"
@@ -2516,7 +2520,7 @@ export default function App() {
                 className="flex flex-col items-center gap-1 shrink-0 cursor-pointer group"
                 title="Add status update"
               >
-                <div className="relative w-12 h-12 rounded-full bg-teal-700 text-white flex items-center justify-center font-bold text-lg shadow-md group-hover:bg-teal-800 transition-colors">
+                <div className="relative w-12 h-12 rounded-full sanvad-accent-bg flex items-center justify-center font-bold text-lg group-hover:brightness-105">
                   +
                 </div>
                 <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate max-w-[56px]">
@@ -2534,13 +2538,15 @@ export default function App() {
                     className="flex flex-col items-center gap-1 shrink-0 cursor-pointer group"
                   >
                     <div
-                      className={`relative p-0.5 rounded-full ${
+                      className={`relative p-[2px] rounded-full ${
                         hasViewed
                           ? 'bg-slate-300 dark:bg-slate-700'
-                          : 'bg-gradient-to-tr from-amber-500 via-rose-500 to-teal-500 animate-pulse'
+                          : 'bg-gradient-to-tr from-amber-500 via-rose-500 to-teal-500'
                       }`}
                     >
-                      <Avatar src={s.photoUrl} name={s.displayName} size="md" />
+                      <div className="p-[2px] rounded-full bg-white dark:bg-slate-900">
+                        <Avatar src={s.photoUrl} name={s.displayName} size="md" />
+                      </div>
                     </div>
                     <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200 truncate max-w-[56px]">
                       {s.uid === currentUser.uid ? 'You' : s.displayName}
@@ -2697,16 +2703,18 @@ export default function App() {
                         key={s.id}
                         type="button"
                         onClick={() => setViewingStatusIndex(idx)}
-                        className="w-full p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-slate-750 transition-colors cursor-pointer"
+                        className="w-full p-3 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 shadow-xs transition-colors cursor-pointer"
                       >
                         <div
-                          className={`p-0.5 rounded-full ${
+                          className={`p-[2px] rounded-full ${
                             hasViewed
                               ? 'bg-slate-300 dark:bg-slate-700'
-                              : 'bg-gradient-to-tr from-amber-500 via-rose-500 to-teal-500 animate-pulse'
+                              : 'bg-gradient-to-tr from-amber-500 via-rose-500 to-teal-500'
                           }`}
                         >
-                          <Avatar src={s.photoUrl} name={s.displayName} size="md" />
+                          <div className="p-[2px] rounded-full bg-white dark:bg-slate-900">
+                            <Avatar src={s.photoUrl} name={s.displayName} size="md" />
+                          </div>
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-semibold truncate">{s.displayName}</p>
@@ -2836,7 +2844,7 @@ export default function App() {
               )}
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+            <div className="px-2.5 py-1 space-y-1">
               {filteredChats.map((chat) => {
                 const meta = getChatDisplay(chat);
                 const isSelected = chat.id === activeChatId;
@@ -2850,16 +2858,16 @@ export default function App() {
                 return (
                   <div
                     key={chat.id}
-                    className={`group relative flex items-center transition-colors ${
+                    className={`group relative flex items-center rounded-2xl transition-all ${
                       isSelected
-                        ? 'bg-teal-50/80 dark:bg-teal-950/30'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        ? 'bg-gradient-to-r from-teal-50/95 via-teal-50/70 to-sky-50/60 dark:from-teal-950/55 dark:via-teal-950/35 dark:to-sky-950/25 ring-1 ring-teal-500/30 dark:ring-teal-400/25 shadow-xs'
+                        : 'hover:bg-slate-100/80 dark:hover:bg-slate-800/60'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => setActiveChatId(chat.id)}
-                      className="flex-1 min-w-0 px-4 py-3 flex items-center gap-3 text-left cursor-pointer"
+                      className="flex-1 min-w-0 px-3 py-2.5 flex items-center gap-3 text-left cursor-pointer"
                     >
                       <Avatar
                         src={meta.photoUrl}
@@ -2935,7 +2943,7 @@ export default function App() {
                           {unread > 0 && (
                             <span
                               className={`min-w-[20px] h-5 px-1.5 rounded-full text-white text-[11px] font-bold tabular-nums flex items-center justify-center shrink-0 ${
-                                isMuted ? 'bg-slate-400 dark:bg-slate-600' : 'bg-teal-700'
+                                isMuted ? 'bg-slate-400 dark:bg-slate-600' : 'sanvad-accent-bg'
                               }`}
                             >
                               {unread > 99 ? '99+' : unread}
@@ -3029,20 +3037,24 @@ export default function App() {
         </div>
 
         {/* Mobile Bottom Tab Bar (natural thumb zone, compact 56px <= 15% cap) */}
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center">
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 sanvad-glass border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-5 items-center px-1">
           <button
             type="button"
             onClick={() => setMobileTab('chats')}
-            className={`relative h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'chats'
-                ? 'text-teal-700 dark:text-teal-400'
+                ? 'sanvad-accent-text'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <div className="relative">
-              <MessageSquare className="w-5 h-5" />
+            <div
+              className={`relative px-3 py-0.5 rounded-full transition-colors ${
+                mobileTab === 'chats' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+              }`}
+            >
+              <MessageSquare className="w-[18px] h-[18px]" />
               {totalUnreadCount > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-teal-700 text-white text-[10px] font-bold tabular-nums flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full sanvad-accent-bg text-[10px] font-bold tabular-nums flex items-center justify-center">
                   {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                 </span>
               )}
@@ -3052,49 +3064,73 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileTab('feed')}
-            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'feed'
-                ? 'text-teal-700 dark:text-teal-400'
+                ? 'sanvad-accent-text'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Camera className="w-5 h-5" />
+            <div
+              className={`px-3 py-0.5 rounded-full transition-colors ${
+                mobileTab === 'feed' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+              }`}
+            >
+              <Camera className="w-[18px] h-[18px]" />
+            </div>
             <span>Feed</span>
           </button>
           <button
             type="button"
             onClick={() => setMobileTab('status')}
-            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'status'
-                ? 'text-teal-700 dark:text-teal-400'
+                ? 'sanvad-accent-text'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Sparkles className="w-5 h-5" />
+            <div
+              className={`px-3 py-0.5 rounded-full transition-colors ${
+                mobileTab === 'status' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+              }`}
+            >
+              <Sparkles className="w-[18px] h-[18px]" />
+            </div>
             <span>Status</span>
           </button>
           <button
             type="button"
             onClick={() => setMobileTab('secrets')}
-            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'secrets'
-                ? 'text-teal-700 dark:text-teal-400'
+                ? 'sanvad-accent-text'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <EyeOff className="w-5 h-5" />
+            <div
+              className={`px-3 py-0.5 rounded-full transition-colors ${
+                mobileTab === 'secrets' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+              }`}
+            >
+              <EyeOff className="w-[18px] h-[18px]" />
+            </div>
             <span>Secrets</span>
           </button>
           <button
             type="button"
             onClick={() => setMobileTab('people')}
-            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'people'
-                ? 'text-teal-700 dark:text-teal-400'
+                ? 'sanvad-accent-text'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Users className="w-5 h-5" />
+            <div
+              className={`px-3 py-0.5 rounded-full transition-colors ${
+                mobileTab === 'people' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+              }`}
+            >
+              <Users className="w-[18px] h-[18px]" />
+            </div>
             <span>Friends</span>
           </button>
         </nav>
@@ -3124,75 +3160,86 @@ export default function App() {
 
         {!activeChat || !activeMeta ? (
           <div
-            className={`flex-1 wallpaper-${welcomeWallpaperId} flex flex-col items-center justify-center p-6 sm:p-8 text-center`}
+            className={`relative flex-1 wallpaper-${welcomeWallpaperId} flex flex-col items-center justify-center p-6 sm:p-8 text-center overflow-hidden`}
           >
-            <div className="max-w-md w-full rounded-3xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 p-7 sm:p-8 shadow-sm space-y-5">
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200/60 dark:border-teal-800/60 flex items-center justify-center">
-                <img src="/pwa-192x192.png" alt="Sanvad" className="w-14 h-14 rounded-xl object-cover shadow-xs" />
-              </div>
-              <div className="space-y-2">
-                <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white [text-wrap:balance]">
-                  Welcome to Sanvad, {currentUser.displayName}
-                </h1>
-                <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Message friends, start Google Meet calls, share photos,
-                  customize wallpapers, and vote on live polls.
-                </p>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200/60 dark:border-teal-800/60 text-xs font-medium text-teal-800 dark:text-teal-200">
-                  <Users className="w-3.5 h-3.5" />
-                  <span>
-                    {totalAppUsers} {totalAppUsers === 1 ? 'user' : 'users'} on Sanvad ·{' '}
-                    {onlineFriendsCount} online now
-                  </span>
+            <div className="relative max-w-md w-full">
+              <div
+                aria-hidden="true"
+                className="absolute -inset-4 rounded-[36px] bg-gradient-to-tr from-teal-500/15 via-emerald-400/10 to-sky-500/15 blur-2xl pointer-events-none"
+              />
+              <div className="relative rounded-[28px] bg-white/94 dark:bg-slate-900/94 backdrop-blur-md border border-slate-200/85 dark:border-slate-700/80 shadow-xl shadow-slate-900/5 dark:shadow-black/30 overflow-hidden">
+                <div className="h-1.5 w-full sanvad-top-ribbon" />
+                <div className="p-7 sm:p-8 space-y-5">
+                  <div className="w-16 h-16 mx-auto rounded-2xl p-0.5 bg-gradient-to-br from-teal-500 via-emerald-500 to-sky-500 shadow-md">
+                    <div className="w-full h-full rounded-[14px] bg-white dark:bg-slate-900 flex items-center justify-center p-1">
+                      <img src="/pwa-192x192.png" alt="Sanvad" className="w-full h-full rounded-xl object-cover" />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white [text-wrap:balance]">
+                      Welcome to Sanvad, {currentUser.displayName}
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Message friends, start Google Meet calls, share photos,
+                      customize wallpapers, and vote on live polls.
+                    </p>
+                    <p className="pt-1 text-xs font-medium text-teal-700 dark:text-teal-300 tabular-nums inline-flex items-center justify-center gap-1.5">
+                      <Users className="w-3.5 h-3.5" />
+                      <span>
+                        {totalAppUsers} {totalAppUsers === 1 ? 'user' : 'users'} on Sanvad ·{' '}
+                        {onlineFriendsCount} online now
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowNewChat({ open: true, tab: 'direct' })}
+                      className="min-h-[42px] px-4 py-2 rounded-2xl sanvad-accent-bg text-sm font-semibold cursor-pointer"
+                    >
+                      Start Chat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewChat({ open: true, tab: 'group' })}
+                      className="min-h-[42px] px-4 py-2 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold cursor-pointer"
+                    >
+                      Create Group
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMobileTab('feed')}
+                      className="min-h-[42px] px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4 sanvad-accent-text" />
+                      <span>Friends Feed</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowWallpaperModal(true)}
+                      className="min-h-[42px] px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Palette className="w-4 h-4 sanvad-accent-text" />
+                      <span>Wallpapers</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowTutorialModal(true)}
+                      className="min-h-[42px] px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4 sanvad-accent-text" />
+                      <span>App Guide &amp; Install</span>
+                    </button>
+                    <PWAInstallButton />
+                  </div>
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowNewChat({ open: true, tab: 'direct' })}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold cursor-pointer"
-                >
-                  Start Chat
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowNewChat({ open: true, tab: 'group' })}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold cursor-pointer"
-                >
-                  Create Group
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileTab('feed')}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Camera className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-                  <span>Friends Feed</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowWallpaperModal(true)}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Palette className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-                  <span>Wallpapers</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowTutorialModal(true)}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <BookOpen className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-                  <span>App Guide &amp; Install</span>
-                </button>
-                <PWAInstallButton />
               </div>
             </div>
           </div>
         ) : (
           <>
             {/* Chat Top Bar (56px) */}
-            <header className="h-14 px-3 sm:px-5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+            <header className="h-14 px-3 sm:px-5 sanvad-glass border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
@@ -3921,7 +3968,7 @@ export default function App() {
             ) : (
               <form
                 onSubmit={(e) => void handleSendText(e)}
-                className="relative px-3 sm:px-5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-end gap-1.5 sm:gap-2 shrink-0"
+                className="relative px-3 sm:px-5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sanvad-glass border-t border-slate-200/80 dark:border-slate-800/80 flex items-end gap-1.5 sm:gap-2 shrink-0"
               >
                 {!isRecordingVoice && (
                   <>
@@ -4189,7 +4236,7 @@ export default function App() {
                           ? 'Ask BaatCheet AI anything (English, Hindi, Hinglish)...'
                           : 'Type a message or @mention...'
                       }
-                      className="flex-1 min-h-[44px] max-h-32 px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      className="flex-1 min-h-[44px] max-h-32 px-4 py-2.5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/95 dark:bg-slate-800/90 text-sm resize-none focus:outline-none focus:border-teal-500/60 focus:ring-2 focus:ring-teal-500/20 transition-all"
                     />
                   </>
                 )}

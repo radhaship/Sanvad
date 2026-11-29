@@ -863,7 +863,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             aria-hidden="true"
             className={`absolute -left-10 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
               swipeOffset >= 48
-                ? 'bg-teal-600 text-white shadow-sm'
+                ? 'sanvad-accent-bg shadow-sm'
                 : 'bg-slate-200/90 dark:bg-slate-700/90 text-slate-600 dark:text-slate-200'
             }`}
           >
@@ -871,14 +871,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>
         )}
         <div
-          className={`rounded-2xl overflow-hidden shadow-xs transition-shadow cursor-pointer ${
-            menuOpen ? 'ring-2 ring-teal-500/70 dark:ring-teal-400/70 shadow-lg' : ''
+          className={`rounded-2xl overflow-hidden transition-shadow cursor-pointer ${
+            menuOpen ? 'ring-2 ring-teal-500/70 dark:ring-teal-400/70 shadow-lg' : 'shadow-sm shadow-slate-900/5 dark:shadow-black/25'
           } ${
             isOwn
               ? 'sanvad-accent-bg rounded-tr-sm'
               : isMentioned
-              ? 'bg-amber-50/90 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-amber-300 dark:border-amber-600/60 rounded-tl-sm'
-              : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700 rounded-tl-sm'
+              ? 'bg-amber-50/95 dark:bg-slate-800/95 backdrop-blur-xs text-slate-900 dark:text-slate-100 border border-amber-300 dark:border-amber-600/60 rounded-tl-sm'
+              : 'bg-white/95 dark:bg-slate-800/95 backdrop-blur-xs text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/80 rounded-tl-sm'
           }`}
         >
           {message.type === 'image' && message.replyTo && (

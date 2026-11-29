@@ -10,6 +10,9 @@
     --sanvad-accent-light: #f0fdfa;
     --sanvad-accent-dark-text: #2dd4bf;
     --sanvad-accent-subtle: rgba(15, 118, 110, 0.12);
+    --sanvad-accent-gradient: linear-gradient(135deg, #0f766e 0%, #0d9488 55%, #0284c7 100%);
+    --sanvad-accent-gradient-hover: linear-gradient(135deg, #115e59 0%, #0f766e 55%, #0369a1 100%);
+    --sanvad-accent-shadow: 0 8px 20px -6px rgba(15, 118, 110, 0.38);
     --sanvad-msg-size: 0.875rem;
     --sanvad-msg-leading: 1.45;
   }
@@ -20,6 +23,9 @@
     --sanvad-accent-light: #eef2ff;
     --sanvad-accent-dark-text: #818cf8;
     --sanvad-accent-subtle: rgba(67, 56, 202, 0.12);
+    --sanvad-accent-gradient: linear-gradient(135deg, #4338ca 0%, #6366f1 55%, #8b5cf6 100%);
+    --sanvad-accent-gradient-hover: linear-gradient(135deg, #3730a3 0%, #4f46e5 55%, #7c3aed 100%);
+    --sanvad-accent-shadow: 0 8px 20px -6px rgba(67, 56, 202, 0.38);
   }
 
   :root[data-accent='rose'] {
@@ -28,6 +34,9 @@
     --sanvad-accent-light: #fff1f2;
     --sanvad-accent-dark-text: #fb7185;
     --sanvad-accent-subtle: rgba(190, 18, 60, 0.12);
+    --sanvad-accent-gradient: linear-gradient(135deg, #be123c 0%, #e11d48 55%, #f97316 100%);
+    --sanvad-accent-gradient-hover: linear-gradient(135deg, #9f1239 0%, #be123c 55%, #ea580c 100%);
+    --sanvad-accent-shadow: 0 8px 20px -6px rgba(190, 18, 60, 0.38);
   }
 
   :root[data-accent='emerald'] {
@@ -36,6 +45,9 @@
     --sanvad-accent-light: #ecfdf5;
     --sanvad-accent-dark-text: #34d399;
     --sanvad-accent-subtle: rgba(4, 120, 87, 0.12);
+    --sanvad-accent-gradient: linear-gradient(135deg, #047857 0%, #10b981 55%, #0d9488 100%);
+    --sanvad-accent-gradient-hover: linear-gradient(135deg, #065f46 0%, #059669 55%, #0f766e 100%);
+    --sanvad-accent-shadow: 0 8px 20px -6px rgba(4, 120, 87, 0.38);
   }
 
   :root[data-font-size='sm'] {
@@ -70,11 +82,20 @@
 
 .sanvad-accent-bg {
   background-color: var(--sanvad-accent);
+  background-image: var(--sanvad-accent-gradient);
+  box-shadow: var(--sanvad-accent-shadow);
   color: #ffffff;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease, box-shadow 180ms ease;
 }
 
-.sanvad-accent-bg:hover {
+.sanvad-accent-bg:hover:not(:disabled) {
   background-color: var(--sanvad-accent-hover);
+  background-image: var(--sanvad-accent-gradient-hover);
+  filter: brightness(1.04);
+}
+
+.sanvad-accent-bg:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .sanvad-accent-text {
@@ -83,6 +104,48 @@
 
 .dark .sanvad-accent-text {
   color: var(--sanvad-accent-dark-text);
+}
+
+.sanvad-top-ribbon {
+  background-image: var(--sanvad-accent-gradient);
+}
+
+.sanvad-glass {
+  background-color: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.dark .sanvad-glass {
+  background-color: rgba(15, 23, 42, 0.86);
+}
+
+.sanvad-hero-backdrop {
+  background-color: #f6f8fa;
+  background-image:
+    radial-gradient(circle at 12% 14%, rgba(13, 148, 136, 0.14) 0, transparent 42%),
+    radial-gradient(circle at 88% 22%, rgba(2, 132, 199, 0.12) 0, transparent 44%),
+    radial-gradient(circle at 75% 88%, rgba(245, 158, 11, 0.08) 0, transparent 40%),
+    linear-gradient(rgba(15, 118, 110, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 118, 110, 0.035) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+}
+
+.dark .sanvad-hero-backdrop {
+  background-color: #080d16;
+  background-image:
+    radial-gradient(circle at 12% 14%, rgba(20, 184, 166, 0.16) 0, transparent 44%),
+    radial-gradient(circle at 88% 22%, rgba(56, 189, 248, 0.13) 0, transparent 46%),
+    radial-gradient(circle at 75% 88%, rgba(245, 158, 11, 0.07) 0, transparent 40%),
+    linear-gradient(rgba(45, 212, 191, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(45, 212, 191, 0.035) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sanvad-accent-bg {
+    transition: none;
+  }
 }
 
 .sanvad-msg-text {

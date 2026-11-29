@@ -19,12 +19,12 @@ const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
 };
 
 const PALETTES = [
-  'bg-teal-700 text-white',
-  'bg-sky-700 text-white',
-  'bg-amber-700 text-white',
-  'bg-indigo-700 text-white',
-  'bg-rose-700 text-white',
-  'bg-emerald-700 text-white',
+  'bg-gradient-to-br from-teal-600 to-emerald-700 text-white',
+  'bg-gradient-to-br from-sky-600 to-indigo-700 text-white',
+  'bg-gradient-to-br from-amber-500 to-orange-700 text-white',
+  'bg-gradient-to-br from-indigo-600 to-violet-700 text-white',
+  'bg-gradient-to-br from-rose-600 to-pink-700 text-white',
+  'bg-gradient-to-br from-emerald-600 to-teal-700 text-white',
 ];
 
 function pickColor(name: string): string {
@@ -54,14 +54,14 @@ export const Avatar: React.FC<AvatarProps> = ({
           alt={name}
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
-          className={`${SIZE_CLASSES[size]} rounded-full object-cover border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800`}
+          className={`${SIZE_CLASSES[size]} rounded-full object-cover ring-1 ring-slate-200/80 dark:ring-slate-700/80 bg-slate-100 dark:bg-slate-800 shadow-xs`}
         />
       ) : (
         <div
           aria-label={name}
           className={`${SIZE_CLASSES[size]} ${pickColor(
             name
-          )} rounded-full flex items-center justify-center font-semibold tracking-tight`}
+          )} rounded-full flex items-center justify-center font-semibold tracking-tight ring-1 ring-inset ring-white/25 shadow-xs`}
         >
           {isGroup ? <Users className="w-1/2 h-1/2" /> : getInitials(name)}
         </div>
