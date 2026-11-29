@@ -1,5 +1,6 @@
 import React from 'react';
 import { CheckCheck, Clock, Eye, X } from 'lucide-react';
+import { isE2EEPlaceholderText } from '../lib/e2e';
 import { formatMessageTime } from '../lib/validation';
 import type { Chat, ChatMessage, PublicUser } from '../types/chat';
 import { Avatar } from './Avatar';
@@ -41,6 +42,8 @@ export const MessageInfoModal: React.FC<MessageInfoModalProps> = ({
       ? `Poll: ${message.text}`
       : message.type === 'meet'
       ? 'Google Meet call'
+      : isE2EEPlaceholderText(message.text)
+      ? '🔒 Encrypted message'
       : message.text;
 
   const renderUserRow = (uid: string) => {

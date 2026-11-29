@@ -178,9 +178,15 @@ async function startServer() {
       const rawMsg = errObj?.message || 'AI service could not respond right now.';
       console.error(`Gemini chat error (${status}):`, rawMsg.slice(0, 200));
 
-      if (status === 403 || rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('PERMISSION_DENIED')) {
+      if (
+        status === 403 ||
+        rawMsg.includes('API_KEY_INVALID') ||
+        rawMsg.includes('PERMISSION_DENIED') ||
+        rawMsg.includes('insufficient authentication scopes')
+      ) {
         res.status(403).json({
-          error: 'Gemini API key is invalid or missing permissions. Check GEMINI_API_KEY in Settings > Secrets.',
+          error:
+            'Gemini API key is invalid or missing permissions. Please add a valid GEMINI_API_KEY in Settings > Secrets.',
         });
         return;
       }

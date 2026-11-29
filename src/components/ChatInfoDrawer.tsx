@@ -24,6 +24,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
+import { isE2EEPlaceholderText } from '../lib/e2e';
 import { compressAvatarImage } from '../lib/imageUtils';
 import { formatFileSize, formatLastSeen, isUserRecentlyOnline, LIMITS } from '../lib/validation';
 import {
@@ -325,7 +326,8 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
                     const lines = messages.map((m) => {
                       const timeStr = m.createdAt?.toDate?.()?.toLocaleString() ?? 'Recent';
                       const sender = m.senderName || 'User';
-                      const content = m.type === 'image' ? (m.text ? `[Photo: ${m.text}]` : '[Photo]') : m.type === 'file' ? `[File: ${m.fileName}]` : m.type === 'audio' ? '[Voice Message]' : m.type === 'poll' ? `[Poll: ${m.text}]` : m.type === 'meet' ? '[Google Meet Call]' : m.text;
+                      const rawBody = isE2EEPlaceholderText(m.text) ? '[Encrypted message]' : m.text;
+                      const content = m.type === 'image' ? (rawBody ? `[Photo: ${rawBody}]` : '[Photo]') : m.type === 'file' ? `[File: ${m.fileName}]` : m.type === 'audio' ? '[Voice Message]' : m.type === 'poll' ? `[Poll: ${rawBody}]` : m.type === 'meet' ? '[Google Meet Call]' : rawBody;
                       return `[${timeStr}] ${sender}: ${content}`;
                     });
                     const blob = new Blob([`Chat Export: ${chatTitle}\nExported on: ${new Date().toLocaleString()}\n\n` + lines.join('\n')], { type: 'text/plain;charset=utf-8' });

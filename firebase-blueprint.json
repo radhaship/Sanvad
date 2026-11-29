@@ -1239,6 +1239,164 @@
         "visibleToUids",
         "createdAt"
       ]
+    },
+    "FriendPost": {
+      "title": "FriendPost",
+      "description": "Instagram-style photo post shared strictly with the author's friend list (max 300 KB image).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "authorHandle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "authorPhoto": {
+          "type": "string",
+          "maxLength": 240000
+        },
+        "imageData": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 425000,
+          "description": "Base64 data URI of uploaded photo strictly capped at 300 KB (307,200 raw bytes)."
+        },
+        "imageSizeBytes": {
+          "type": "number",
+          "description": "Original image file size in bytes (1 to 307200)."
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "likes": {
+          "type": "array",
+          "description": "Bounded list of friend UIDs who liked this post (max 100)."
+        },
+        "visibleToUids": {
+          "type": "array",
+          "description": "Bounded list of author and friend UIDs allowed to view this post (max 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "authorName",
+        "authorHandle",
+        "authorPhoto",
+        "imageData",
+        "imageSizeBytes",
+        "caption",
+        "likes",
+        "visibleToUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a friend-only photo post.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "authorPhoto": {
+          "type": "string",
+          "maxLength": 240000
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "visibleToUids": {
+          "type": "array",
+          "description": "Bounded list of allowed viewer UIDs matching parent post (max 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "postId",
+        "authorId",
+        "authorName",
+        "authorPhoto",
+        "text",
+        "visibleToUids",
+        "createdAt"
+      ]
+    },
+    "AppPhotoCompressorConfig": {
+      "title": "AppPhotoCompressorConfig",
+      "description": "Global system-level external Photo Compressor app URL managed by the app admin and readable by all verified Sanvad users (zero PII).",
+      "type": "object",
+      "properties": {
+        "compressorUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^(|https?://.*)$"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["compressorUrl", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -1313,6 +1471,18 @@
     "/app_stats/{statsId}": {
       "schema": { "$ref": "#/entities/AppStats" },
       "description": "Non-PII aggregate statistics document (/app_stats/summary)."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/FriendPost" },
+      "description": "Instagram-style photo posts visible exclusively to the author and their friend list."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Friend comments on a photo post."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppPhotoCompressorConfig" },
+      "description": "Global app configuration document (/app_config/photo_compressor) writable only by the bootstrapped app admin and readable by all verified users."
     }
   }
 }

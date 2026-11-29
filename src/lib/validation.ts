@@ -25,6 +25,11 @@ export const LIMITS = {
   CONFESSION_TEXT_MAX: 500,
   CHECKLIST_TITLE_MAX: 120,
   CHECKLIST_NOTE_MAX: 80,
+  POST_IMAGE_MAX_BYTES: 307200,
+  POST_IMAGE_MAX_CHARS: 425000,
+  POST_CAPTION_MAX: 500,
+  POST_COMMENT_MAX: 300,
+  POST_VISIBLE_MAX: 100,
 } as const;
 
 export const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉'] as const;
@@ -151,6 +156,8 @@ export function buildMessageReply(
       ? message.text.trim() || 'Poll'
       : message.type === 'meet'
       ? message.text.trim() || 'Google Meet video call'
+      : message.text.trim().startsWith('ENC:') || message.text.trim().startsWith('__SANVAD_E2EE_')
+      ? '🔒 Encrypted message'
       : message.text.trim();
 
   return {

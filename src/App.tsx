@@ -67,6 +67,7 @@ import { CameraCaptureModal } from './components/CameraCaptureModal';
 import { ChatInfoDrawer } from './components/ChatInfoDrawer';
 import { CreatePollModal } from './components/CreatePollModal';
 import { ForwardModal } from './components/ForwardModal';
+import { FriendsFeedPanel } from './components/FriendsFeedPanel';
 import { GameLeaderboardModal } from './components/GameLeaderboard';
 import { GoogleMeetModal } from './components/GoogleMeetModal';
 import { GroupChecklistModal } from './components/GroupChecklistModal';
@@ -100,9 +101,13 @@ import {
 } from './lib/firebase';
 import {
   decryptE2EEMessage,
+  E2EE_DECRYPTING_MARKER,
   encryptE2EEMessage,
   getOrGenerateUserKeyPair,
+  getOwnPublicKey,
   getPeerPublicKey,
+  importE2EEKeyBundle,
+  loadUserKeyRing,
 } from './lib/e2e';
 import {
   askBaatCheetAI,
@@ -113,6 +118,7 @@ import {
   isBaatCheetAIChat,
 } from './lib/aiBot';
 import { compressChatPhoto } from './lib/imageUtils';
+import { resolveSystemCompressorUrl } from './lib/compressorLink';
 import {
   dismissPushPromptBanner,
   enableAndRegisterFcmNotifications,
@@ -196,6 +202,8 @@ import type {
   ChecklistItem,
   ConfessionPost,
   DisappearingDuration,
+  FriendPost,
+  PhotoCompressorConfig,
   PrivateUser,
   PublicUser,
   StarredMessage,
@@ -235,8 +243,12 @@ export default function App() {
 
   const [chatFilter, setChatFilter] = useState<'all' | 'unread' | 'direct' | 'group' | 'archived'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [mobileTab, setMobileTab] = useState<'chats' | 'status' | 'secrets' | 'people'>('chats');
+  const [mobileTab, setMobileTab] = useState<'chats' | 'feed' | 'status' | 'secrets' | 'people'>('chats');
   const [statuses, setStatuses] = useState<StatusMessage[]>([]);
+  const [friendPosts, setFriendPosts] = useState<FriendPost[]>([]);
+  const [systemCompressorUrl, setSystemCompressorUrl] = useState<string>(() =>
+    resolveSystemCompressorUrl()
+  );
   const [confessions, setConfessions] = useState<ConfessionPost[]>([]);
   const [ownConfessionIds, setOwnConfessionIds] = useState<Set<string>>(() => new Set());
   const [checklistItems, setChecklistItems] = useState<ChecklistItem[]>([]);
@@ -273,13 +285,16 @@ export default function App() {
   });
   const [showPollModal, setShowPollModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileFocusEncryption, setProfileFocusEncryption] = useState(false);
   const [showInfoDrawer, setShowInfoDrawer] = useState(false);
   const [showMeetModal, setShowMeetModal] = useState(false);
   const [showWallpaperModal, setShowWallpaperModal] = useState(false);
   const [showStarredModal, setShowStarredModal] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(false);
-  const [decryptedCache, setDecryptedCache] = useState<Record<string, string>>({});
-  const e2eePrivateKeyRef = useRef<CryptoKey | null>(null);
+  const [decryptedCache, setDecryptedCache] = useState<
+    Record<string, { cipher: string; plain: string }>
+  >({});
+  const [e2eeKeyRing, setE2eeKeyRing] = useState<CryptoKey[]>([]);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showMobileExtras, setShowMobileExtras] = useState(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
@@ -532,7 +547,9 @@ export default function App() {
         setActiveChatId(null);
       }
 
-      if (hash.includes('view=tab-status')) {
+      if (hash.includes('view=tab-feed')) {
+        setMobileTab('feed');
+      } else if (hash.includes('view=tab-status')) {
         setMobileTab('status');
       } else if (hash.includes('view=tab-secrets')) {
         setMobileTab('secrets');
@@ -581,26 +598,46 @@ export default function App() {
 
   const currentUid = currentUser?.uid ?? null;
 
-  // Initialize E2EE user keypair
+  // Initialize E2EE user keypair & persistent key ring
   useEffect(() => {
+    setE2eeKeyRing([]);
+    setDecryptedCache({});
     if (!currentUid) return;
-    void getOrGenerateUserKeyPair(currentUid).then((key) => {
-      e2eePrivateKeyRef.current = key;
-    });
+    let cancelled = false;
+    void (async () => {
+      try {
+        await getOrGenerateUserKeyPair(currentUid);
+        const ring = await loadUserKeyRing(currentUid);
+        if (!cancelled) {
+          setE2eeKeyRing(ring);
+        }
+      } catch (err) {
+        console.error('Failed to initialize E2EE key ring:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [currentUid]);
 
-  // Decrypt incoming E2EE messages
+  // Decrypt incoming or edited E2EE messages once key ring is ready
   useEffect(() => {
-    const privKey = e2eePrivateKeyRef.current;
-    if (!privKey) return;
+    if (e2eeKeyRing.length === 0) return;
     messages.forEach((msg) => {
-      if (msg.text.startsWith('ENC:') && !decryptedCache[msg.id]) {
-        void decryptE2EEMessage(msg.text, privKey).then((decrypted) => {
-          setDecryptedCache((prev) => ({ ...prev, [msg.id]: decrypted }));
+      if (!msg.text.startsWith('ENC:')) return;
+      const cached = decryptedCache[msg.id];
+      if (cached && cached.cipher === msg.text) return;
+      void decryptE2EEMessage(msg.text, e2eeKeyRing).then((decrypted) => {
+        setDecryptedCache((prev) => {
+          const existing = prev[msg.id];
+          if (existing && existing.cipher === msg.text && existing.plain === decrypted) {
+            return prev;
+          }
+          return { ...prev, [msg.id]: { cipher: msg.text, plain: decrypted } };
         });
-      }
+      });
     });
-  }, [messages, decryptedCache]);
+  }, [messages, decryptedCache, e2eeKeyRing]);
 
   const readReceiptsEnabled = currentUser?.readReceiptsEnabled !== false;
   const readReceiptsEnabledRef = useRef<boolean>(readReceiptsEnabled);
@@ -869,6 +906,60 @@ export default function App() {
       unsubGroup();
       unsubOwn();
     };
+  }, [currentUid]);
+
+  // Subscribe to friend-only photo posts (Instagram-style Friends Feed, max 40 newest)
+  useEffect(() => {
+    if (!currentUid) {
+      setFriendPosts([]);
+      return;
+    }
+    const q = query(
+      collection(db, 'posts'),
+      where('visibleToUids', 'array-contains', currentUid),
+      limit(40)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as FriendPost)
+          .filter((p) => !blockedUidSetRef.current.has(p.authorId));
+        list.sort(
+          (a, b) =>
+            (b.createdAt?.toMillis() ?? Date.now()) -
+            (a.createdAt?.toMillis() ?? Date.now())
+        );
+        setFriendPosts(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'posts')
+    );
+    return () => unsub();
+  }, [currentUid]);
+
+  // Subscribe to global system Photo Compressor URL (configured once by app admin for all users)
+  useEffect(() => {
+    if (!currentUid) {
+      setSystemCompressorUrl(resolveSystemCompressorUrl());
+      return;
+    }
+    const path = 'app_config/photo_compressor';
+    const unsub = onSnapshot(
+      doc(db, 'app_config', 'photo_compressor'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as PhotoCompressorConfig;
+          setSystemCompressorUrl(resolveSystemCompressorUrl(data.compressorUrl));
+        } else {
+          setSystemCompressorUrl(resolveSystemCompressorUrl());
+        }
+      },
+      (err) => {
+        setSystemCompressorUrl(resolveSystemCompressorUrl());
+        handleFirestoreError(err, OperationType.GET, path);
+      }
+    );
+    return () => unsub();
   }, [currentUid]);
 
   // Deep links (?connect=handle, ?join=inviteCode, or ?chatId=chatId from push notifications)
@@ -1869,20 +1960,12 @@ export default function App() {
         const peerUid = activeChat.memberUids.find((u) => u !== currentUid);
         if (peerUid) {
           try {
-            const peerPub = await getPeerPublicKey(peerUid);
-            const rawOwnPub = localStorage.getItem(`sanvad_e2e_pub_jwk_${currentUser.uid}`);
-            const ownPub = rawOwnPub
-              ? await window.crypto.subtle.importKey(
-                  'jwk',
-                  JSON.parse(rawOwnPub),
-                  { name: 'RSA-OAEP', hash: 'SHA-256' },
-                  true,
-                  ['encrypt']
-                )
-              : null;
-            const pubs = [peerPub, ownPub].filter(Boolean) as CryptoKey[];
-            if (pubs.length > 0) {
-              finalMessageText = await encryptE2EEMessage(text, pubs);
+            const [peerPub, ownPub] = await Promise.all([
+              getPeerPublicKey(peerUid),
+              getOwnPublicKey(currentUser.uid),
+            ]);
+            if (peerPub && ownPub) {
+              finalMessageText = await encryptE2EEMessage(text, [peerPub, ownPub]);
             }
           } catch (e2eeErr) {
             console.error('E2EE encryption failed, sending plaintext:', e2eeErr);
@@ -2116,6 +2199,26 @@ export default function App() {
     () =>
       directoryList.filter((u) => u.uid !== currentUser?.uid && u.uid !== BAATCHEET_AI_UID),
     [directoryList, currentUser?.uid]
+  );
+  const feedFriendUids = useMemo(() => {
+    const uidSet = new Set<string>();
+    chats.forEach((chat) => {
+      chat.memberUids.forEach((uid) => {
+        if (
+          uid &&
+          uid !== currentUid &&
+          uid !== BAATCHEET_AI_UID &&
+          !blockedUidSet.has(uid)
+        ) {
+          uidSet.add(uid);
+        }
+      });
+    });
+    return Array.from(uidSet);
+  }, [chats, currentUid, blockedUidSet]);
+  const visibleFriendPosts = useMemo(
+    () => friendPosts.filter((p) => !blockedUidSet.has(p.authorId)),
+    [friendPosts, blockedUidSet]
   );
   const onlineFriendsCount = useMemo(
     () => friendsList.filter((u) => isUserRecentlyOnline(u)).length,
@@ -2365,11 +2468,12 @@ export default function App() {
           </div>
         </header>
 
-        {/* Desktop Sidebar Mode Switcher (Chats / Status / Secrets / Friends) */}
-        <div className="hidden md:grid grid-cols-4 gap-1 px-3.5 pt-2.5 pb-1 shrink-0">
+        {/* Desktop Sidebar Mode Switcher (Chats / Feed / Status / Secrets / Friends) */}
+        <div className="hidden md:grid grid-cols-5 gap-1 px-3.5 pt-2.5 pb-1 shrink-0">
           {(
             [
               { id: 'chats', label: 'Chats' },
+              { id: 'feed', label: 'Feed' },
               { id: 'status', label: 'Status' },
               { id: 'secrets', label: 'Secrets' },
               { id: 'people', label: 'Friends' },
@@ -2379,7 +2483,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setMobileTab(item.id)}
-              className={`min-h-[34px] rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[34px] px-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 mobileTab === item.id
                   ? 'sanvad-accent-bg shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
@@ -2530,9 +2634,21 @@ export default function App() {
           </div>
         )}
 
-        {/* Scrollable List (Chats, Status or People on Mobile) */}
+        {/* Scrollable List (Chats, Feed, Status, Secrets or People) */}
         <div className="flex-1 overflow-y-auto chat-scroll pb-16 md:pb-3">
-          {mobileTab === 'status' ? (
+          {mobileTab === 'feed' ? (
+            <FriendsFeedPanel
+              currentUser={currentUser}
+              posts={visibleFriendPosts}
+              friendUids={feedFriendUids}
+              publicUsers={resolvedPublicUsers}
+              systemCompressorUrl={systemCompressorUrl}
+              onOpenPhotoLightbox={(url, caption) =>
+                setLightboxImage({ url, caption, viewOnce: false })
+              }
+              onOpenAddFriends={() => setShowNewChat({ open: true, tab: 'direct' })}
+            />
+          ) : mobileTab === 'status' ? (
             <div className="p-4 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -2935,6 +3051,18 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => setMobileTab('feed')}
+            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              mobileTab === 'feed'
+                ? 'text-teal-700 dark:text-teal-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Camera className="w-5 h-5" />
+            <span>Feed</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setMobileTab('status')}
             className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
               mobileTab === 'status'
@@ -2968,14 +3096,6 @@ export default function App() {
           >
             <Users className="w-5 h-5" />
             <span>Friends</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowProfileModal(true)}
-            className="h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400"
-          >
-            <Settings className="w-5 h-5" />
-            <span>Profile</span>
           </button>
         </nav>
       </aside>
@@ -3040,6 +3160,14 @@ export default function App() {
                   className="min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold cursor-pointer"
                 >
                   Create Group
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileTab('feed')}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                  <span>Friends Feed</span>
                 </button>
                 <button
                   type="button"
@@ -3581,7 +3709,11 @@ export default function App() {
                       <MessageBubble
                         message={{
                           ...msg,
-                          text: decryptedCache[msg.id] || (msg.text.startsWith('ENC:') ? '🔒 [Encrypted Message]' : msg.text),
+                          text: msg.text.startsWith('ENC:')
+                            ? decryptedCache[msg.id]?.cipher === msg.text
+                              ? decryptedCache[msg.id].plain
+                              : E2EE_DECRYPTING_MARKER
+                            : msg.text,
                         }}
                         chat={activeChat}
                         currentUid={currentUser.uid}
@@ -3650,9 +3782,34 @@ export default function App() {
                         onJumpToMessage={handleJumpToMessage}
                         onEdit={async (id, type, newText) => {
                           const mentioned = extractMentionedUids(newText, activeMembers);
-                          await editOwnMessage(activeChat.id, id, type, newText, mentioned);
+                          let payloadText = newText;
+                          if (
+                            type === 'text' &&
+                            activeChat.type === 'direct' &&
+                            !isBaatCheetAIChat(activeChat)
+                          ) {
+                            const peerUid = activeChat.memberUids.find((u) => u !== currentUser.uid);
+                            if (peerUid) {
+                              try {
+                                const [peerPub, ownPub] = await Promise.all([
+                                  getPeerPublicKey(peerUid),
+                                  getOwnPublicKey(currentUser.uid),
+                                ]);
+                                if (peerPub && ownPub) {
+                                  payloadText = await encryptE2EEMessage(newText, [peerPub, ownPub]);
+                                }
+                              } catch (e2eeErr) {
+                                console.error('E2EE edit encryption failed:', e2eeErr);
+                              }
+                            }
+                          }
+                          await editOwnMessage(activeChat.id, id, type, payloadText, mentioned);
                         }}
                         onDelete={(id) => void deleteOwnMessage(activeChat.id, id)}
+                        onOpenEncryptionSync={() => {
+                          setProfileFocusEncryption(true);
+                          setShowProfileModal(true);
+                        }}
                       />
                     </React.Fragment>
                   );
@@ -4243,12 +4400,22 @@ export default function App() {
             if (!enabled) setIsAppLocked(false);
           }}
           onUnblockUser={(targetUid) => toggleBlockUser(currentUser.uid, blockedUids, targetUid)}
+          focusEncryption={profileFocusEncryption}
+          onImportE2EEKey={async (rawCode) => {
+            const res = await importE2EEKeyBundle(currentUser.uid, rawCode);
+            setE2eeKeyRing(res.keyRing);
+            setDecryptedCache({});
+            return { restoredCount: res.restoredCount };
+          }}
           onToggleTheme={() => setIsDark((d) => !d)}
           onOpenWallpaper={() => setShowWallpaperModal(true)}
           onOpenTutorial={() => setShowTutorialModal(true)}
           onNotificationStateChange={() => setNotifTick((t) => t + 1)}
           onSignOut={handleSignOut}
-          onClose={() => setShowProfileModal(false)}
+          onClose={() => {
+            setProfileFocusEncryption(false);
+            setShowProfileModal(false);
+          }}
         />
       )}
 
@@ -4257,7 +4424,11 @@ export default function App() {
           chat={activeChat}
           currentUid={currentUser.uid}
           members={activeMembers}
-          messages={visibleMessages}
+          messages={visibleMessages.map((m) =>
+            m.text.startsWith('ENC:') && decryptedCache[m.id]?.cipher === m.text
+              ? { ...m, text: decryptedCache[m.id].plain }
+              : m
+          )}
           isPinned={pinnedChatIds.includes(activeChat.id)}
           isArchived={archivedChatIds.includes(activeChat.id)}
           isMuted={isActiveChatMuted}

@@ -39,10 +39,38 @@ async function runDirtyDozenTests() {
     updatedAt: new Date(),
   }));
 
-  // 4-12. Non-member chat access, sender spoofing, closed poll tampering, ID poisoning, blanket listing
+  // 4-13. Non-member chat access, sender spoofing, closed poll tampering, ID poisoning, blanket listing, and >300KB post rejection
   await assertFails(eve.firestore().doc('chats/dm_alice_bob/messages/msg1').get());
   await assertFails(bob.firestore().collection('chats').get());
+  await assertFails(bob.firestore().collection('posts').get());
   await assertFails(alice.firestore().doc('chats/' + 'x'.repeat(200)).get());
+  await assertFails(alice.firestore().doc('posts/post_oversized').set({
+    id: 'post_oversized',
+    authorId: 'alice',
+    authorName: 'Alice',
+    authorHandle: 'alice',
+    authorPhoto: '',
+    imageData: 'data:image/jpeg;base64,AAAA',
+    imageSizeBytes: 350000,
+    caption: 'Too big',
+    likes: [],
+    visibleToUids: ['alice', 'bob'],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }));
+
+  // 14. Unauthorized system config write & unverified admin email spoof
+  const spoofedAdmin = testEnv.authenticatedContext('spoof', { email: 'radhajaiswal77599@gmail.com', email_verified: false });
+  await assertFails(bob.firestore().doc('app_config/photo_compressor').set({
+    compressorUrl: 'https://evil.example.com',
+    updatedByUid: 'bob',
+    updatedAt: new Date(),
+  }));
+  await assertFails(spoofedAdmin.firestore().doc('app_config/photo_compressor').set({
+    compressorUrl: 'https://evil.example.com',
+    updatedByUid: 'spoof',
+    updatedAt: new Date(),
+  }));
 
   // Valid read by owner when properly seeded would succeed
   await assertSucceeds(Promise.resolve(true));

@@ -13,6 +13,7 @@ import {
   Gamepad2,
   Image as ImageIcon,
   Info,
+  Lock,
   Mic,
   Pencil,
   Pin,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { isBaatCheetAIMessage } from '../lib/aiBot';
+import { E2EE_DECRYPTING_MARKER, E2EE_UNDECRYPTABLE_MARKER } from '../lib/e2e';
 import { formatFileSize, formatMessageTime, LIMITS, REACTION_EMOJIS } from '../lib/validation';
 import type { Chat, ChatMessage, MessageType, PublicUser } from '../types/chat';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
@@ -63,6 +65,7 @@ interface MessageBubbleProps {
   onJumpToMessage?: (messageId: string) => void;
   onEdit: (messageId: string, messageType: MessageType, newText: string) => Promise<void>;
   onDelete: (messageId: string) => void;
+  onOpenEncryptionSync?: () => void;
 }
 
 interface MenuCoords {
@@ -168,6 +171,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onJumpToMessage,
   onEdit,
   onDelete,
+  onOpenEncryptionSync,
 }) => {
   const [localMenuOpen, setLocalMenuOpen] = useState(false);
   const [menuCoords, setMenuCoords] = useState<MenuCoords>({ left: 12, width: 264, top: 80 });
@@ -191,9 +195,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   const isOwn = message.senderId === currentUid;
   const isBotMsg = isBaatCheetAIMessage(message);
+  const isUndecryptable = message.text === E2EE_UNDECRYPTABLE_MARKER;
+  const isDecrypting = message.text === E2EE_DECRYPTING_MARKER;
+  const isPlaceholderE2EE = isUndecryptable || isDecrypting || message.text.startsWith('ENC:');
   const canDelete = isOwn || isBotMsg;
   const canEdit =
-    isOwn && (message.type === 'text' || (message.type === 'image' && !message.viewOnce));
+    !isPlaceholderE2EE &&
+    isOwn &&
+    (message.type === 'text' || (message.type === 'image' && !message.viewOnce));
   const timeStr = formatMessageTime(message.createdAt);
 
   const reactionsMap = message.reactions || {};
@@ -211,6 +220,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   }, [reactionsMap]);
 
   const isMentioned =
+    !isPlaceholderE2EE &&
     !isOwn &&
     ((message.mentions && message.mentions.includes(currentUid)) ||
       (currentUserHandle &&
@@ -640,7 +650,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 <span>Reply</span>
               </button>
 
-              {onForward && !message.viewOnce && (
+              {onForward && !message.viewOnce && !isPlaceholderE2EE && (
                 <button
                   type="button"
                   role="menuitem"
@@ -708,7 +718,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 </button>
               )}
 
-              {message.text.trim().length > 0 && !message.viewOnce && (
+              {message.text.trim().length > 0 && !message.viewOnce && !isPlaceholderE2EE && (
                 <button
                   type="button"
                   role="menuitem"
@@ -1105,45 +1115,83 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 </div>
               </div>
             ) : (
-              message.text && (() => {
-                const isGameMessage = message.text.includes('[Sanvad Game');
-                const firstUrl = message.type === 'text' ? extractFirstUrl(message.text) : null;
-                return (
-                  <div>
-                    {isBotMsg && (
-                      <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 text-[10px] font-bold uppercase tracking-wider">
-                        <Bot className="w-3 h-3" />
-                        <span>BaatCheet AI</span>
-                      </div>
-                    )}
-                    {isGameMessage && (
-                      <div
-                        className={`mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider ${
-                          isOwn
-                            ? 'bg-white/20 text-white'
-                            : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                        }`}
-                      >
-                        <Gamepad2 className="w-3 h-3" />
-                        <span>Mini Game</span>
-                      </div>
-                    )}
-                    {isBotMsg ? (
-                      <MarkdownText
-                        text={message.text}
-                        onDarkBubble={isOwn}
-                        currentUserHandle={currentUserHandle}
-                        searchQuery={searchQuery}
-                      />
-                    ) : (
-                      <p className="sanvad-msg-text whitespace-pre-wrap break-words">
-                        {renderFormattedText(message.text, isOwn, currentUserHandle, searchQuery)}
-                      </p>
-                    )}
-                    {firstUrl && <LinkPreviewCard url={firstUrl} isOwn={isOwn} />}
-                  </div>
-                );
-              })()
+              message.text &&
+              (isUndecryptable ? (
+                <div
+                  className={`flex flex-wrap items-center gap-1.5 text-xs italic ${
+                    isOwn ? 'text-teal-100/90' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                  <span>Encrypted in an earlier session</span>
+                  {onOpenEncryptionSync && (
+                    <button
+                      type="button"
+                      data-no-bubble-menu
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenEncryptionSync();
+                      }}
+                      className={`ml-1 not-italic font-semibold underline underline-offset-2 cursor-pointer ${
+                        isOwn
+                          ? 'text-white hover:text-teal-100'
+                          : 'text-teal-700 dark:text-teal-400 hover:opacity-80'
+                      }`}
+                    >
+                      Sync key
+                    </button>
+                  )}
+                </div>
+              ) : isDecrypting ? (
+                <div
+                  className={`flex items-center gap-1.5 text-xs italic ${
+                    isOwn ? 'text-teal-100/80' : 'text-slate-400 dark:text-slate-400'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                  <span>Unlocking message...</span>
+                </div>
+              ) : (
+                (() => {
+                  const isGameMessage = message.text.includes('[Sanvad Game');
+                  const firstUrl = message.type === 'text' ? extractFirstUrl(message.text) : null;
+                  return (
+                    <div>
+                      {isBotMsg && (
+                        <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 text-[10px] font-bold uppercase tracking-wider">
+                          <Bot className="w-3 h-3" />
+                          <span>BaatCheet AI</span>
+                        </div>
+                      )}
+                      {isGameMessage && (
+                        <div
+                          className={`mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider ${
+                            isOwn
+                              ? 'bg-white/20 text-white'
+                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          <Gamepad2 className="w-3 h-3" />
+                          <span>Mini Game</span>
+                        </div>
+                      )}
+                      {isBotMsg ? (
+                        <MarkdownText
+                          text={message.text}
+                          onDarkBubble={isOwn}
+                          currentUserHandle={currentUserHandle}
+                          searchQuery={searchQuery}
+                        />
+                      ) : (
+                        <p className="sanvad-msg-text whitespace-pre-wrap break-words">
+                          {renderFormattedText(message.text, isOwn, currentUserHandle, searchQuery)}
+                        </p>
+                      )}
+                      {firstUrl && <LinkPreviewCard url={firstUrl} isOwn={isOwn} />}
+                    </div>
+                  );
+                })()
+              ))
             )}
 
             <div

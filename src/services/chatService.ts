@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import {
+  arrayRemove,
   arrayUnion,
   collection,
   deleteDoc,
@@ -25,6 +26,8 @@ import {
   BAATCHEET_AI_UID,
   BAATCHEET_AI_WELCOME_MESSAGE,
 } from '../lib/aiBot';
+import { isE2EEPlaceholderText } from '../lib/e2e';
+import { normalizeSafeHttpUrl } from '../lib/compressorLink';
 import {
   checkModerationSafety,
   formatAudioDuration,
@@ -51,9 +54,11 @@ import type {
   ConfessionScope,
   DisappearingDuration,
   FontSizeId,
+  FriendPost,
   MessageReply,
   MessageType,
   MiniGameType,
+  PostComment,
   PrivateUser,
   PublicUser,
   StarredMessage,
@@ -631,7 +636,7 @@ export async function sendTextMessage(
   });
 
   batch.update(doc(db, 'chats', chat.id), {
-    lastMessageText: text.slice(0, 180),
+    lastMessageText: text.startsWith('ENC:') ? '🔒 Encrypted message' : text.slice(0, 180),
     lastMessageType: 'text',
     lastMessageSenderId: sender.uid,
     lastMessageAt: serverTimestamp(),
@@ -1068,6 +1073,8 @@ export async function pinMessageInChat(
       ? `Poll: ${message.text.trim() || 'Group Poll'}`
       : message.type === 'meet'
       ? message.text.trim() || 'Google Meet video call'
+      : isE2EEPlaceholderText(message.text)
+      ? '🔒 Encrypted message'
       : message.text.trim() || 'Pinned message';
 
   try {
@@ -1554,7 +1561,9 @@ export async function forwardMessageToChat(
     }
   } else {
     nextType = 'text';
-    nextText = nextText || 'Forwarded message';
+    nextText = isE2EEPlaceholderText(nextText)
+      ? '🔒 Encrypted message'
+      : nextText || 'Forwarded message';
     lastSummary = nextText;
   }
 
@@ -1640,6 +1649,8 @@ export async function toggleStarMessage(
       ? `Poll: ${message.text.trim() || 'Group Poll'}`
       : message.type === 'meet'
       ? message.text.trim() || 'Google Meet video call'
+      : isE2EEPlaceholderText(message.text)
+      ? '🔒 Encrypted message'
       : message.text.trim() || 'Message';
 
   const docData: Omit<StarredMessage, 'createdAt'> & { createdAt: ReturnType<typeof serverTimestamp> } = {
@@ -2340,3 +2351,237 @@ export async function fetchPublicProfilesOnce(
 
   return fetched;
 }
+
+const FRIEND_POST_IMAGE_RX =
+  /^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i;
+
+function buildFriendVisibleUids(authorUid: string, friendUids: string[]): string[] {
+  const set = new Set<string>([authorUid]);
+  for (const uid of friendUids) {
+    if (uid && uid !== BAATCHEET_AI_UID && ID_REGEX.test(uid)) {
+      set.add(uid);
+      if (set.size >= LIMITS.POST_VISIBLE_MAX) break;
+    }
+  }
+  return Array.from(set);
+}
+
+export async function createFriendPost(params: {
+  author: PrivateUser;
+  imageData: string;
+  imageSizeBytes: number;
+  caption: string;
+  friendUids: string[];
+}): Promise<string> {
+  if (
+    !FRIEND_POST_IMAGE_RX.test(params.imageData) ||
+    params.imageData.length > LIMITS.POST_IMAGE_MAX_CHARS
+  ) {
+    throw new Error('Only PNG, JPEG, WEBP, GIF, or AVIF photos up to 300 KB are allowed.');
+  }
+  if (
+    !Number.isFinite(params.imageSizeBytes) ||
+    params.imageSizeBytes < 1 ||
+    params.imageSizeBytes > LIMITS.POST_IMAGE_MAX_BYTES
+  ) {
+    throw new Error(
+      `Photo exceeds the 300 KB limit (${formatFileSize(params.imageSizeBytes)}). Compress it first using the Photo Compressor button.`
+    );
+  }
+
+  const cleanCaption = truncateUtf8(params.caption.trim(), LIMITS.POST_CAPTION_MAX);
+  if (cleanCaption) {
+    const safetyErr = checkModerationSafety(cleanCaption);
+    if (safetyErr) throw new Error(safetyErr);
+  }
+
+  const postId = generateRandomId('post', 14);
+  const path = `posts/${postId}`;
+  const visibleToUids = buildFriendVisibleUids(params.author.uid, params.friendUids);
+
+  try {
+    await setDoc(doc(db, 'posts', postId), {
+      id: postId,
+      authorId: params.author.uid,
+      authorName: truncateUtf8(
+        params.author.displayName.trim() || 'Sanvad User',
+        LIMITS.DISPLAY_NAME_MAX
+      ),
+      authorHandle: params.author.handle,
+      authorPhoto: (params.author.photoUrl || '').slice(0, LIMITS.PHOTO_MAX_CHARS),
+      imageData: params.imageData,
+      imageSizeBytes: Math.round(params.imageSizeBytes),
+      caption: cleanCaption,
+      likes: [],
+      visibleToUids,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return postId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function toggleFriendPostLike(
+  post: FriendPost,
+  currentUid: string
+): Promise<void> {
+  const path = `posts/${post.id}`;
+  const alreadyLiked = (post.likes || []).includes(currentUid);
+  try {
+    await updateDoc(doc(db, 'posts', post.id), {
+      likes: alreadyLiked ? arrayRemove(currentUid) : arrayUnion(currentUid),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateFriendPostCaption(
+  postId: string,
+  rawCaption: string
+): Promise<void> {
+  const cleanCaption = truncateUtf8(rawCaption.trim(), LIMITS.POST_CAPTION_MAX);
+  if (cleanCaption) {
+    const safetyErr = checkModerationSafety(cleanCaption);
+    if (safetyErr) throw new Error(safetyErr);
+  }
+  const path = `posts/${postId}`;
+  try {
+    await updateDoc(doc(db, 'posts', postId), {
+      caption: cleanCaption,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncFriendPostVisibility(
+  post: FriendPost,
+  authorUid: string,
+  friendUids: string[]
+): Promise<void> {
+  const nextVisible = buildFriendVisibleUids(authorUid, friendUids);
+  const path = `posts/${post.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'posts', post.id), {
+      visibleToUids: nextVisible,
+      updatedAt: serverTimestamp(),
+    });
+    const commentsSnap = await getDocs(
+      query(
+        collection(db, 'posts', post.id, 'comments'),
+        where('visibleToUids', 'array-contains', authorUid)
+      )
+    );
+    commentsSnap.docs.forEach((commentDoc) => {
+      batch.update(commentDoc.ref, { visibleToUids: nextVisible });
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFriendPost(
+  postId: string,
+  authorUid: string
+): Promise<void> {
+  const path = `posts/${postId}`;
+  try {
+    const commentsSnap = await getDocs(
+      query(
+        collection(db, 'posts', postId, 'comments'),
+        where('visibleToUids', 'array-contains', authorUid)
+      )
+    );
+    const batch = writeBatch(db);
+    commentsSnap.docs.forEach((c) => batch.delete(c.ref));
+    batch.delete(doc(db, 'posts', postId));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function addFriendPostComment(params: {
+  post: FriendPost;
+  author: PrivateUser;
+  text: string;
+}): Promise<string> {
+  const cleanText = truncateUtf8(params.text.trim(), LIMITS.POST_COMMENT_MAX);
+  const safetyErr = checkModerationSafety(cleanText);
+  if (safetyErr) throw new Error(safetyErr);
+
+  const commentId = generateRandomId('cmt', 14);
+  const path = `posts/${params.post.id}/comments/${commentId}`;
+
+  try {
+    const latestPostSnap = await getDoc(doc(db, 'posts', params.post.id));
+    const latestVisible = latestPostSnap.exists()
+      ? (latestPostSnap.data() as FriendPost).visibleToUids
+      : params.post.visibleToUids;
+
+    await setDoc(doc(db, 'posts', params.post.id, 'comments', commentId), {
+      id: commentId,
+      postId: params.post.id,
+      authorId: params.author.uid,
+      authorName: truncateUtf8(
+        params.author.displayName.trim() || 'Sanvad User',
+        LIMITS.DISPLAY_NAME_MAX
+      ),
+      authorPhoto: (params.author.photoUrl || '').slice(0, LIMITS.PHOTO_MAX_CHARS),
+      text: cleanText,
+      visibleToUids: latestVisible,
+      createdAt: serverTimestamp(),
+    } satisfies Omit<PostComment, 'createdAt'> & { createdAt: ReturnType<typeof serverTimestamp> });
+    return commentId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteFriendPostComment(
+  postId: string,
+  commentId: string
+): Promise<void> {
+  const path = `posts/${postId}/comments/${commentId}`;
+  try {
+    await deleteDoc(doc(db, 'posts', postId, 'comments', commentId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function saveSystemCompressorUrl(
+  adminUid: string,
+  rawUrl: string
+): Promise<string> {
+  const trimmed = rawUrl.trim();
+  let normalized = '';
+  if (trimmed) {
+    normalized = normalizeSafeHttpUrl(trimmed);
+    if (!normalized) {
+      throw new Error(
+        'Please enter a valid https:// or http:// link (max 500 characters).'
+      );
+    }
+  }
+  const path = 'app_config/photo_compressor';
+  try {
+    await setDoc(doc(db, 'app_config', 'photo_compressor'), {
+      compressorUrl: normalized,
+      updatedByUid: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+    return normalized;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+

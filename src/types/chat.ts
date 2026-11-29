@@ -289,3 +289,35 @@ export interface GameResult {
   createdAt: Timestamp | null;
 }
 
+export interface FriendPost {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  authorPhoto: string;
+  imageData: string;
+  imageSizeBytes: number;
+  caption: string;
+  likes: string[];
+  visibleToUids: string[];
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface PostComment {
+  id: string;
+  postId: string;
+  authorId: string;
+  authorName: string;
+  authorPhoto: string;
+  text: string;
+  visibleToUids: string[];
+  createdAt: Timestamp | null;
+}
+
+export interface PhotoCompressorConfig {
+  compressorUrl: string;
+  updatedByUid: string;
+  updatedAt: Timestamp | null;
+}
+

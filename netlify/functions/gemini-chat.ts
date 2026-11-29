@@ -147,9 +147,17 @@ export default async function handler(req: Request): Promise<Response> {
     const errObj = error as { status?: number; message?: string };
     const status = typeof errObj?.status === 'number' && errObj.status >= 400 ? errObj.status : 502;
     const rawMsg = errObj?.message || 'AI service could not respond right now.';
-    if (status === 403 || rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('PERMISSION_DENIED')) {
+    if (
+      status === 403 ||
+      rawMsg.includes('API_KEY_INVALID') ||
+      rawMsg.includes('PERMISSION_DENIED') ||
+      rawMsg.includes('insufficient authentication scopes')
+    ) {
       return jsonResponse(
-        { error: 'Gemini API key is invalid or missing permissions.' },
+        {
+          error:
+            'Gemini API key is invalid or missing permissions. Please add a valid GEMINI_API_KEY in Settings > Secrets.',
+        },
         403
       );
     }

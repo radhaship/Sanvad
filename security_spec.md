@@ -9,6 +9,8 @@
 6. **Temporal Integrity**: All `createdAt`, `updatedAt`, `lastSeen`, and `lastMessageAt` timestamps must equal `request.time`.
 7. **Bounded Payloads**: Every string and array (`memberUids <= 50`, `adminUids <= 20`, `options` 2..6, `imageData <= 450000`, `text <= 2000`) is strictly bounded in `firestore.rules` and client validation.
 8. **Query Enforcement**: Every `allow list` rule evaluates `resource.data` directly without `get()` or `exists()`.
+9. **Friend-Only Photo Posts (300 KB Cap)**: `/posts/{postId}` and `/posts/{postId}/comments/{commentId}` restrict `get` and `list` strictly to `authorId` and `visibleToUids` (the author's friend list), and strictly reject `imageSizeBytes > 307200` (300 KB) or non-raster/oversized `imageData`.
+10. **System-Wide App Config (Admin-Only Write)**: `/app_config/photo_compressor` stores the built-in external Photo Compressor URL (`https?://` or empty, zero PII), readable by all verified users and writable strictly by the verified bootstrapped app admin (`request.auth.token.email == 'radhajaiswal77599@gmail.com' && request.auth.token.email_verified == true`).
 
 ## 2. The "Dirty Dozen" Attack Payloads
 1. **PII Snooping**: User B attempts `get` on `/users/{userA}` -> **PERMISSION_DENIED**.
@@ -22,7 +24,10 @@
 9. **Closed Poll Tampering**: User A votes on a poll where `isClosed == true` -> **PERMISSION_DENIED**.
 10. **ID Poisoning**: Create document with 300-char ID or invalid characters `../admin` -> **PERMISSION_DENIED**.
 11. **Timestamp Forgery**: Create message with client-backdated `createdAt` instead of `request.time` -> **PERMISSION_DENIED**.
-12. **Blanket List Scraping**: User B runs unfiltered `list` on `/chats` or `/users` -> **PERMISSION_DENIED**.
+12. **Blanket List Scraping**: User B runs unfiltered `list` on `/chats`, `/users`, or `/posts` -> **PERMISSION_DENIED**.
+13. **Oversized Post Image (>300 KB) / Stranger Post Access**: Create `/posts/{postId}` with `imageSizeBytes: 500000` or read a post where requester is not in `visibleToUids` -> **PERMISSION_DENIED**.
+14. **Unauthorized System Config Write / Unverified Admin Spoof**: Non-admin user or unverified token with spoofed admin email writes `/app_config/photo_compressor` or injects `javascript:` URI -> **PERMISSION_DENIED**.
 
 ## 3. Test Runner Reference
-See `firestore.rules.test.ts` for the automated `@firebase/rules-unit-testing` verification suite covering all 12 attack vectors.
+See `firestore.rules.test.ts` for the automated `@firebase/rules-unit-testing` verification suite covering all attack vectors.
+

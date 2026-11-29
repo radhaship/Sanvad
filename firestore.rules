@@ -1361,5 +1361,202 @@ service cloud.firestore {
         isVerifiedUser() &&
         existing().authorId == request.auth.uid;
     }
+
+    // -------------------------------------------------------------------------
+    // /posts/{postId} - Instagram-Style Friend-Only Photo Posts (Max 300 KB)
+    // -------------------------------------------------------------------------
+    function getPost(postId) {
+      return get(/databases/$(database)/documents/posts/$(postId));
+    }
+
+    function postExists(postId) {
+      return exists(/databases/$(database)/documents/posts/$(postId));
+    }
+
+    function canAccessPost(postId) {
+      return isVerifiedUser() &&
+        postExists(postId) &&
+        (getPost(postId).data.authorId == request.auth.uid ||
+         request.auth.uid in getPost(postId).data.visibleToUids);
+    }
+
+    function isValidFriendPostImage(imageData) {
+      return imageData is string &&
+        imageData.size() >= 20 &&
+        imageData.size() <= 425000 &&
+        imageData.matches('^data:image/(png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isValidFriendPost(data, postId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'authorHandle', 'authorPhoto',
+          'imageData', 'imageSizeBytes', 'caption', 'likes', 'visibleToUids',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'authorHandle', 'authorPhoto',
+          'imageData', 'imageSizeBytes', 'caption', 'likes', 'visibleToUids',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == postId && isValidId(data.id) &&
+        data.authorId is string && isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+        isValidHandle(data.authorHandle) &&
+        data.authorPhoto is string && data.authorPhoto.size() <= 240000 &&
+        isValidFriendPostImage(data.imageData) &&
+        data.imageSizeBytes is int && data.imageSizeBytes >= 1 && data.imageSizeBytes <= 307200 &&
+        data.caption is string && data.caption.size() <= 500 &&
+        isValidOptionalUidList(data.likes, 100) &&
+        isValidUidList(data.visibleToUids, 100) &&
+        data.authorId in data.visibleToUids &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPostComment(data, postId, commentId) {
+      return data.keys().hasAll([
+          'id', 'postId', 'authorId', 'authorName', 'authorPhoto',
+          'text', 'visibleToUids', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'postId', 'authorId', 'authorName', 'authorPhoto',
+          'text', 'visibleToUids', 'createdAt'
+        ]) &&
+        data.id is string && data.id == commentId && isValidId(data.id) &&
+        data.postId is string && data.postId == postId && isValidId(data.postId) &&
+        data.authorId is string && isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+        data.authorPhoto is string && data.authorPhoto.size() <= 240000 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 300 &&
+        isValidUidList(data.visibleToUids, 100) &&
+        data.createdAt is timestamp;
+    }
+
+    match /posts/{postId} {
+      allow get: if isValidId(postId) &&
+        isVerifiedUser() &&
+        (resource == null ||
+         existing().authorId == request.auth.uid ||
+         request.auth.uid in existing().visibleToUids);
+      allow list: if isVerifiedUser() &&
+        request.auth.uid in resource.data.visibleToUids;
+      allow create: if isValidId(postId) &&
+        isVerifiedUser() &&
+        isValidFriendPost(incoming(), postId) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().likes.size() == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(postId) &&
+        isVerifiedUser() &&
+        isValidFriendPost(incoming(), postId) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().authorName == existing().authorName &&
+        incoming().authorHandle == existing().authorHandle &&
+        incoming().authorPhoto == existing().authorPhoto &&
+        incoming().imageData == existing().imageData &&
+        incoming().imageSizeBytes == existing().imageSizeBytes &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        request.auth.uid in existing().visibleToUids && (
+          // Action 1: Friend or author toggles their own like (adds or removes ONLY own UID)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'updatedAt']) &&
+            (
+              (
+                !(request.auth.uid in existing().likes) &&
+                request.auth.uid in incoming().likes &&
+                incoming().likes.hasAll(existing().likes) &&
+                incoming().likes.size() == existing().likes.size() + 1
+              ) ||
+              (
+                request.auth.uid in existing().likes &&
+                !(request.auth.uid in incoming().likes) &&
+                existing().likes.hasAll(incoming().likes) &&
+                existing().likes.size() == incoming().likes.size() + 1
+              )
+            )
+          ) ||
+          // Action 2: Author updates caption or syncs friend visibility list
+          (
+            existing().authorId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'visibleToUids', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(postId) &&
+        isVerifiedUser() &&
+        existing().authorId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) && isValidId(commentId) && canAccessPost(postId);
+        allow list: if isValidId(postId) &&
+          isVerifiedUser() &&
+          request.auth.uid in resource.data.visibleToUids;
+        allow create: if isValidId(postId) &&
+          isValidId(commentId) &&
+          canAccessPost(postId) &&
+          isValidPostComment(incoming(), postId, commentId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().visibleToUids == getPost(postId).data.visibleToUids &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(postId) &&
+          isValidId(commentId) &&
+          isVerifiedUser() &&
+          canAccessPost(postId) &&
+          getPost(postId).data.authorId == request.auth.uid &&
+          isValidPostComment(incoming(), postId, commentId) &&
+          incoming().id == existing().id &&
+          incoming().postId == existing().postId &&
+          incoming().authorId == existing().authorId &&
+          incoming().authorName == existing().authorName &&
+          incoming().authorPhoto == existing().authorPhoto &&
+          incoming().text == existing().text &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().visibleToUids == getPost(postId).data.visibleToUids &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['visibleToUids']);
+        allow delete: if isValidId(postId) &&
+          isValidId(commentId) &&
+          canAccessPost(postId) &&
+          (existing().authorId == request.auth.uid || getPost(postId).data.authorId == request.auth.uid);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /app_config/{configId} - System-Wide Built-In App Config (Admin-Only Write)
+    // -------------------------------------------------------------------------
+    function isAppAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email == 'radhajaiswal77599@gmail.com';
+    }
+
+    function isValidPhotoCompressorConfig(data) {
+      return data.keys().hasAll(['compressorUrl', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['compressorUrl', 'updatedByUid', 'updatedAt']) &&
+        data.compressorUrl is string &&
+        data.compressorUrl.size() <= 500 &&
+        data.compressorUrl.matches('^(|https?://.*)$') &&
+        data.updatedByUid is string &&
+        data.updatedByUid == request.auth.uid &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    match /app_config/{configId} {
+      allow get: if configId == 'photo_compressor' && isVerifiedUser();
+      allow list: if false;
+      allow create: if configId == 'photo_compressor' &&
+        isAppAdmin() &&
+        isValidPhotoCompressorConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if configId == 'photo_compressor' &&
+        isAppAdmin() &&
+        isValidPhotoCompressorConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'compressorUrl', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
   }
 }
