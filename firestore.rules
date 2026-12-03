@@ -544,16 +544,20 @@ service cloud.firestore {
       allow update: if isValidId(userId) &&
         isOwner(userId) &&
         isValidPublicUser(incoming(), userId) &&
-        incoming().uid == existing().uid &&
+        incoming().lastSeen == request.time &&
         incoming().updatedAt == request.time && (
+          // Action: Owner self-healing normalization for legacy or drifted users_public docs
+          !isValidPublicUser(existing(), userId) ||
           // Action: Heartbeat / Online presence update
           (
-            incoming().lastSeen == request.time &&
+            'uid' in existing() &&
+            incoming().uid == existing().uid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lastSeen', 'updatedAt'])
           ) ||
           // Action: Profile update
           (
-            incoming().lastSeen == request.time &&
+            'uid' in existing() &&
+            incoming().uid == existing().uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'handle', 'photoUrl', 'bio', 'discoverable', 'isOnline', 'publicKey', 'lastSeen', 'updatedAt'
             ])

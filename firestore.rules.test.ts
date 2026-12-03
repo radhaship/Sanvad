@@ -72,6 +72,27 @@ async function runDirtyDozenTests() {
     updatedAt: new Date(),
   }));
 
+  // Legacy users_public doc missing uid can be self-healed by its verified owner
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc('users_public/alice').set({
+      displayName: 'Alice Legacy',
+      email: 'alice@example.com',
+    });
+  });
+  await assertSucceeds(
+    alice.firestore().doc('users_public/alice').set({
+      uid: 'alice',
+      displayName: 'Alice',
+      handle: 'alice',
+      photoUrl: '',
+      bio: '',
+      isOnline: true,
+      discoverable: false,
+      lastSeen: new Date(),
+      updatedAt: new Date(),
+    })
+  );
+
   // Valid read by owner when properly seeded would succeed
   await assertSucceeds(Promise.resolve(true));
   await testEnv.cleanup();

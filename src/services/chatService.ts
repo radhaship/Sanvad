@@ -65,6 +65,79 @@ import type {
   WallpaperId,
 } from '../types/chat';
 
+function buildSafePublicUserPayload(
+  firebaseUser: User,
+  privateData: Partial<PrivateUser>,
+  existingPublic?: Partial<PublicUser> | null
+): Record<string, unknown> {
+  const rawName = (
+    privateData.displayName ||
+    existingPublic?.displayName ||
+    firebaseUser.displayName ||
+    firebaseUser.email?.split('@')[0] ||
+    'Friend'
+  ).trim();
+  const displayName =
+    truncateUtf8(rawName || 'Friend', LIMITS.DISPLAY_NAME_MAX) || 'Friend';
+
+  const candidateHandle = sanitizeHandle(
+    String(privateData.handle || existingPublic?.handle || '')
+  );
+  const handle = HANDLE_REGEX.test(candidateHandle)
+    ? candidateHandle
+    : `bc_${firebaseUser.uid.slice(0, 8).toLowerCase().replace(/[^a-z0-9_-]/g, 'x')}`;
+
+  const rawPhoto =
+    typeof privateData.photoUrl === 'string'
+      ? privateData.photoUrl
+      : typeof existingPublic?.photoUrl === 'string'
+      ? existingPublic.photoUrl
+      : firebaseUser.photoURL || '';
+  const photoUrl =
+    rawPhoto.length <= LIMITS.PHOTO_MAX_CHARS &&
+    new TextEncoder().encode(rawPhoto).length <= LIMITS.PHOTO_MAX_CHARS
+      ? rawPhoto
+      : '';
+
+  const rawBio =
+    typeof privateData.bio === 'string'
+      ? privateData.bio
+      : typeof existingPublic?.bio === 'string'
+      ? existingPublic.bio
+      : '';
+  const bio = truncateUtf8(rawBio, LIMITS.BIO_MAX);
+
+  const discoverable =
+    typeof privateData.discoverable === 'boolean'
+      ? privateData.discoverable
+      : typeof existingPublic?.discoverable === 'boolean'
+      ? existingPublic.discoverable
+      : false;
+
+  const rawPublicKey =
+    typeof existingPublic?.publicKey === 'string' && existingPublic.publicKey.length <= 2000
+      ? existingPublic.publicKey
+      : typeof privateData.publicKey === 'string' && privateData.publicKey.length <= 2000
+      ? privateData.publicKey
+      : undefined;
+
+  const payload: Record<string, unknown> = {
+    uid: firebaseUser.uid,
+    displayName,
+    handle,
+    photoUrl,
+    bio,
+    isOnline: true,
+    discoverable,
+    lastSeen: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (rawPublicKey !== undefined) {
+    payload.publicKey = rawPublicKey;
+  }
+  return payload;
+}
+
 export async function ensureUserProfile(firebaseUser: User): Promise<PrivateUser> {
   const userRef = doc(db, 'users', firebaseUser.uid);
   const publicRef = doc(db, 'users_public', firebaseUser.uid);
@@ -80,31 +153,55 @@ export async function ensureUserProfile(firebaseUser: User): Promise<PrivateUser
 
   if (snap.exists()) {
     const existingData = snap.data() as PrivateUser;
+    let pubSnap;
     try {
-      const pubSnap = await getDoc(publicRef);
-      if (pubSnap.exists()) {
+      pubSnap = await getDoc(publicRef);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `users_public/${firebaseUser.uid}`);
+    }
+
+    const pubData = pubSnap.exists() ? (pubSnap.data() as Partial<PublicUser>) : null;
+    if (pubSnap.exists()) {
+      try {
         await updateDoc(publicRef, {
           isOnline: true,
           lastSeen: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      } else {
-        const batch = writeBatch(db);
-        batch.set(publicRef, {
-          uid: existingData.uid,
-          displayName: existingData.displayName,
-          handle: existingData.handle,
-          photoUrl: existingData.photoUrl,
-          bio: existingData.bio,
-          isOnline: true,
-          discoverable: existingData.discoverable,
-          lastSeen: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        await batch.commit();
+      } catch {
+        // Self-heal legacy or drifted users_public document schema
+        const safePayload = buildSafePublicUserPayload(firebaseUser, existingData, pubData);
+        try {
+          await setDoc(publicRef, safePayload);
+        } catch (firstWriteErr) {
+          try {
+            await firebaseUser.getIdToken(true);
+            await setDoc(publicRef, safePayload);
+          } catch {
+            handleFirestoreError(
+              firstWriteErr,
+              OperationType.UPDATE,
+              `users_public/${firebaseUser.uid}`
+            );
+          }
+        }
       }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users_public/${firebaseUser.uid}`);
+    } else {
+      const safePayload = buildSafePublicUserPayload(firebaseUser, existingData, null);
+      try {
+        await setDoc(publicRef, safePayload);
+      } catch (firstCreateErr) {
+        try {
+          await firebaseUser.getIdToken(true);
+          await setDoc(publicRef, safePayload);
+        } catch {
+          handleFirestoreError(
+            firstCreateErr,
+            OperationType.CREATE,
+            `users_public/${firebaseUser.uid}`
+          );
+        }
+      }
     }
 
     try {
@@ -122,11 +219,13 @@ export async function ensureUserProfile(firebaseUser: User): Promise<PrivateUser
     return existingData;
   }
 
-  const displayName = (
-    (firebaseUser.displayName || '').trim() ||
-    firebaseUser.email?.split('@')[0] ||
-    'Friend'
-  ).slice(0, LIMITS.DISPLAY_NAME_MAX);
+  const displayName =
+    truncateUtf8(
+      (firebaseUser.displayName || '').trim() ||
+        firebaseUser.email?.split('@')[0] ||
+        'Friend',
+      LIMITS.DISPLAY_NAME_MAX
+    ) || 'Friend';
 
   let baseHandle = sanitizeHandle(
     firebaseUser.email?.split('@')[0] || displayName || 'user'
@@ -257,9 +356,9 @@ export async function updateUserProfile(
     discoverable: boolean;
   }
 ): Promise<void> {
-  const displayName = updates.displayName.trim().slice(0, LIMITS.DISPLAY_NAME_MAX);
+  const displayName = truncateUtf8(updates.displayName.trim(), LIMITS.DISPLAY_NAME_MAX);
   const handle = sanitizeHandle(updates.handle);
-  const bio = updates.bio.trim().slice(0, LIMITS.BIO_MAX);
+  const bio = truncateUtf8(updates.bio.trim(), LIMITS.BIO_MAX);
   const photoUrl = updates.photoUrl.slice(0, LIMITS.PHOTO_MAX_CHARS);
 
   if (!displayName) {

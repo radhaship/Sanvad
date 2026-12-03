@@ -32,6 +32,7 @@ export interface PrivateUser {
   fontSize?: FontSizeId;
   fcmTokens?: string[];
   fcmTokenUpdatedAt?: Timestamp;
+  publicKey?: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -44,6 +45,7 @@ export interface PublicUser {
   bio: string;
   isOnline: boolean;
   discoverable: boolean;
+  publicKey?: string;
   lastSeen: Timestamp | null;
   updatedAt: Timestamp | null;
 }
