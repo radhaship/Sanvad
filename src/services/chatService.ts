@@ -26,7 +26,6 @@ import {
   BAATCHEET_AI_UID,
   BAATCHEET_AI_WELCOME_MESSAGE,
 } from '../lib/aiBot';
-import { isE2EEPlaceholderText } from '../lib/e2e';
 import { normalizeSafeHttpUrl } from '../lib/compressorLink';
 import {
   checkModerationSafety,
@@ -36,6 +35,7 @@ import {
   getDirectChatId,
   HANDLE_REGEX,
   ID_REGEX,
+  isLegacyEncryptedText,
   LIMITS,
   pickAnonymousAlias,
   sanitizeHandle,
@@ -735,7 +735,7 @@ export async function sendTextMessage(
   });
 
   batch.update(doc(db, 'chats', chat.id), {
-    lastMessageText: text.startsWith('ENC:') ? '🔒 Encrypted message' : text.slice(0, 180),
+    lastMessageText: truncateUtf8(text, 180),
     lastMessageType: 'text',
     lastMessageSenderId: sender.uid,
     lastMessageAt: serverTimestamp(),
@@ -1172,8 +1172,8 @@ export async function pinMessageInChat(
       ? `Poll: ${message.text.trim() || 'Group Poll'}`
       : message.type === 'meet'
       ? message.text.trim() || 'Google Meet video call'
-      : isE2EEPlaceholderText(message.text)
-      ? '🔒 Encrypted message'
+      : isLegacyEncryptedText(message.text)
+      ? 'Earlier encrypted message'
       : message.text.trim() || 'Pinned message';
 
   try {
@@ -1660,8 +1660,8 @@ export async function forwardMessageToChat(
     }
   } else {
     nextType = 'text';
-    nextText = isE2EEPlaceholderText(nextText)
-      ? '🔒 Encrypted message'
+    nextText = isLegacyEncryptedText(nextText)
+      ? 'Earlier encrypted message'
       : nextText || 'Forwarded message';
     lastSummary = nextText;
   }
@@ -1748,8 +1748,8 @@ export async function toggleStarMessage(
       ? `Poll: ${message.text.trim() || 'Group Poll'}`
       : message.type === 'meet'
       ? message.text.trim() || 'Google Meet video call'
-      : isE2EEPlaceholderText(message.text)
-      ? '🔒 Encrypted message'
+      : isLegacyEncryptedText(message.text)
+      ? 'Earlier encrypted message'
       : message.text.trim() || 'Message';
 
   const docData: Omit<StarredMessage, 'createdAt'> & { createdAt: ReturnType<typeof serverTimestamp> } = {

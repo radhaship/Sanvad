@@ -25,8 +25,13 @@ import {
   X,
 } from 'lucide-react';
 import { isBaatCheetAIMessage } from '../lib/aiBot';
-import { E2EE_DECRYPTING_MARKER, E2EE_UNDECRYPTABLE_MARKER } from '../lib/e2e';
-import { formatFileSize, formatMessageTime, LIMITS, REACTION_EMOJIS } from '../lib/validation';
+import {
+  formatFileSize,
+  formatMessageTime,
+  isLegacyEncryptedText,
+  LIMITS,
+  REACTION_EMOJIS,
+} from '../lib/validation';
 import type { Chat, ChatMessage, MessageType, PublicUser } from '../types/chat';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
 import { Avatar } from './Avatar';
@@ -65,7 +70,6 @@ interface MessageBubbleProps {
   onJumpToMessage?: (messageId: string) => void;
   onEdit: (messageId: string, messageType: MessageType, newText: string) => Promise<void>;
   onDelete: (messageId: string) => void;
-  onOpenEncryptionSync?: () => void;
 }
 
 interface MenuCoords {
@@ -171,7 +175,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onJumpToMessage,
   onEdit,
   onDelete,
-  onOpenEncryptionSync,
 }) => {
   const [localMenuOpen, setLocalMenuOpen] = useState(false);
   const [menuCoords, setMenuCoords] = useState<MenuCoords>({ left: 12, width: 264, top: 80 });
@@ -195,9 +198,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   const isOwn = message.senderId === currentUid;
   const isBotMsg = isBaatCheetAIMessage(message);
-  const isUndecryptable = message.text === E2EE_UNDECRYPTABLE_MARKER;
-  const isDecrypting = message.text === E2EE_DECRYPTING_MARKER;
-  const isPlaceholderE2EE = isUndecryptable || isDecrypting || message.text.startsWith('ENC:');
+  const isPlaceholderE2EE = isLegacyEncryptedText(message.text);
   const canDelete = isOwn || isBotMsg;
   const canEdit =
     !isPlaceholderE2EE &&
@@ -1116,40 +1117,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               </div>
             ) : (
               message.text &&
-              (isUndecryptable ? (
+              (isPlaceholderE2EE ? (
                 <div
-                  className={`flex flex-wrap items-center gap-1.5 text-xs italic ${
+                  className={`flex items-center gap-1.5 text-xs italic ${
                     isOwn ? 'text-teal-100/90' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   <Lock className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                  <span>Encrypted in an earlier session</span>
-                  {onOpenEncryptionSync && (
-                    <button
-                      type="button"
-                      data-no-bubble-menu
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenEncryptionSync();
-                      }}
-                      className={`ml-1 not-italic font-semibold underline underline-offset-2 cursor-pointer ${
-                        isOwn
-                          ? 'text-white hover:text-teal-100'
-                          : 'text-teal-700 dark:text-teal-400 hover:opacity-80'
-                      }`}
-                    >
-                      Sync key
-                    </button>
-                  )}
-                </div>
-              ) : isDecrypting ? (
-                <div
-                  className={`flex items-center gap-1.5 text-xs italic ${
-                    isOwn ? 'text-teal-100/80' : 'text-slate-400 dark:text-slate-400'
-                  }`}
-                >
-                  <Lock className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                  <span>Unlocking message...</span>
+                  <span>Earlier encrypted message</span>
                 </div>
               ) : (
                 (() => {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isNativeCapacitor } from '../lib/capacitor';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -11,10 +12,15 @@ export function usePWAInstall() {
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
+    const isNative = isNativeCapacitor();
     const isStandalone =
+      isNative ||
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsInstalled(isStandalone);
+    if (isNative) {
+      return;
+    }
 
     const userAgent = window.navigator.userAgent.toLowerCase();
     const isIOSDevice = /iphone|ipad|ipod/.test(userAgent);

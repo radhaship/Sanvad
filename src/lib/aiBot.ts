@@ -1,4 +1,5 @@
 import type { Chat, ChatMessage, PublicUser } from '../types/chat';
+import { buildApiUrl } from './apiBase';
 
 export const BAATCHEET_AI_UID = 'baatcheet_ai_bot';
 export const BAATCHEET_AI_NAME = 'BaatCheet AI';
@@ -72,7 +73,7 @@ export async function askBaatCheetAI(params: {
   history: Array<{ role: 'user' | 'model'; text: string }>;
   imageData?: string;
 }): Promise<string> {
-  const res = await fetch('/api/gemini/chat', {
+  const res = await fetch(buildApiUrl('/api/gemini/chat'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

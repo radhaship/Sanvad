@@ -7,7 +7,6 @@ import {
   Check,
   CheckCheck,
   Copy,
-  KeyRound,
   Keyboard,
   Lock,
   LogOut,
@@ -20,7 +19,6 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { exportE2EEKeyBundle } from '../lib/e2e';
 import { compressAvatarImage } from '../lib/imageUtils';
 import {
   enableAndRegisterFcmNotifications,
@@ -80,8 +78,6 @@ interface ProfileModalProps {
   appLockEnabled?: boolean;
   onAppLockChange?: (enabled: boolean) => void;
   onUnblockUser?: (targetUid: string) => Promise<void>;
-  onImportE2EEKey?: (rawCode: string) => Promise<{ restoredCount: number }>;
-  focusEncryption?: boolean;
   onToggleTheme: () => void;
   onOpenWallpaper?: () => void;
   onOpenTutorial?: () => void;
@@ -98,8 +94,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   appLockEnabled = false,
   onAppLockChange,
   onUnblockUser,
-  onImportE2EEKey,
-  focusEncryption = false,
   onToggleTheme,
   onOpenWallpaper,
   onOpenTutorial,
@@ -132,11 +126,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [pinEditorOpen, setPinEditorOpen] = useState(false);
   const [pinDraft, setPinDraft] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
-  const [e2eeSyncOpen, setE2eeSyncOpen] = useState(Boolean(focusEncryption));
-  const [e2eeCopied, setE2eeCopied] = useState(false);
-  const [e2eeImportDraft, setE2eeImportDraft] = useState('');
-  const [e2eeImporting, setE2eeImporting] = useState(false);
-  const [e2eeMessage, setE2eeMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [accentColor, setAccentColor] = useState<AccentColorId>(() => {
     const val = user.accentColor;
     return val === 'indigo' || val === 'rose' || val === 'emerald' ? val : 'teal';
@@ -213,53 +202,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setPrivacyError(err instanceof Error ? err.message : 'Failed to update read receipts setting.');
     } finally {
       setSavingReadReceipts(false);
-    }
-  };
-
-  const handleCopyE2EEKey = async () => {
-    setE2eeMessage(null);
-    try {
-      const code = await exportE2EEKeyBundle(user.uid);
-      await navigator.clipboard.writeText(code);
-      setE2eeCopied(true);
-      setE2eeMessage({
-        type: 'ok',
-        text: 'Sync key copied! Keep it private and paste it into your other browser or phone.',
-      });
-      setTimeout(() => setE2eeCopied(false), 2400);
-    } catch (err) {
-      setE2eeMessage({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Could not copy encryption key.',
-      });
-    }
-  };
-
-  const handleRestoreE2EEKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onImportE2EEKey || e2eeImporting) return;
-    if (!e2eeImportDraft.trim()) {
-      setE2eeMessage({ type: 'err', text: 'Paste a SANVAD-KEY-V1 sync key first.' });
-      return;
-    }
-    setE2eeImporting(true);
-    setE2eeMessage(null);
-    try {
-      const res = await onImportE2EEKey(e2eeImportDraft);
-      setE2eeImportDraft('');
-      setE2eeMessage({
-        type: 'ok',
-        text: `Synced ${res.restoredCount} encryption key${
-          res.restoredCount === 1 ? '' : 's'
-        }! Messages encrypted with that device are now unlocked.`,
-      });
-    } catch (err) {
-      setE2eeMessage({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to sync encryption key.',
-      });
-    } finally {
-      setE2eeImporting(false);
     }
   };
 
@@ -595,86 +537,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
                     {pinError}
                   </p>
-                )}
-              </div>
-
-              {/* End-to-End Encryption Device Key Sync */}
-              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
-                      <KeyRound className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
-                      <span>Encryption Key Sync</span>
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                      Share one encryption key across phone PWA, Netlify, and desktop browsers.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setE2eeMessage(null);
-                      setE2eeSyncOpen((v) => !v);
-                    }}
-                    className="min-h-[34px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
-                  >
-                    {e2eeSyncOpen ? 'Hide' : 'Manage'}
-                  </button>
-                </div>
-
-                {e2eeSyncOpen && (
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 p-3 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-                        1. Copy key from your original device.
-                        <br />
-                        2. Paste it below on your new device or browser.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyE2EEKey()}
-                        className="min-h-[34px] px-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                      >
-                        {e2eeCopied ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        <span>{e2eeCopied ? 'Copied' : 'Copy Key'}</span>
-                      </button>
-                    </div>
-
-                    {onImportE2EEKey && (
-                      <form onSubmit={(e) => void handleRestoreE2EEKey(e)} className="space-y-2">
-                        <textarea
-                          rows={2}
-                          value={e2eeImportDraft}
-                          onChange={(e) => setE2eeImportDraft(e.target.value)}
-                          placeholder="Paste SANVAD-KEY-V1:... from another device"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-teal-600 resize-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={e2eeImporting}
-                          className="w-full min-h-[36px] rounded-xl bg-slate-900 dark:bg-teal-700 hover:bg-slate-800 dark:hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          {e2eeImporting ? 'Syncing key...' : 'Restore & Merge Key'}
-                        </button>
-                      </form>
-                    )}
-
-                    {e2eeMessage && (
-                      <p
-                        className={`text-[11px] font-medium break-words ${
-                          e2eeMessage.type === 'ok'
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {e2eeMessage.text}
-                      </p>
-                    )}
-                  </div>
                 )}
               </div>
 

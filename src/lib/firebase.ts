@@ -1,13 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
 } from 'firebase/auth';
 import type { UserCredential } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { isNativeCapacitor } from './capacitor';
 
 const typedConfig = firebaseConfig as typeof firebaseConfig & { firestoreDatabaseId?: string };
 const app = initializeApp(typedConfig);
@@ -38,11 +41,45 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
+// Capture OAuth token/credential if returning from a redirect-based Google sign-in (e.g. Android WebView)
+void getRedirectResult(auth)
+  .then((result) => {
+    if (!result) return;
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
+    }
+  })
+  .catch((err) => {
+    console.warn('Redirect sign-in result check:', err);
+  });
+
 async function runSinglePopupSignIn(provider: GoogleAuthProvider): Promise<UserCredential> {
   if (inFlightSignIn) {
     return inFlightSignIn;
   }
-  const promise = signInWithPopup(auth, provider).finally(() => {
+  const promise = (async () => {
+    if (isNativeCapacitor()) {
+      await signInWithRedirect(auth, provider);
+      return new Promise<UserCredential>(() => {});
+    }
+    try {
+      return await signInWithPopup(auth, provider);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(auth, provider);
+        return new Promise<UserCredential>(() => {});
+      }
+      throw err;
+    }
+  })().finally(() => {
     if (inFlightSignIn === promise) {
       inFlightSignIn = null;
     }

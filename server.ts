@@ -61,6 +61,23 @@ async function startServer() {
   const httpServer = http.createServer(app);
   app.use(express.json({ limit: '2mb' }));
 
+  app.use('/api', (req: Request, res: Response, next) => {
+    const origin = req.headers.origin;
+    const isCapacitorOrLocalOrigin =
+      typeof origin === 'string' &&
+      (/^(https?|capacitor):\/\/localhost(:\d+)?$/i.test(origin) ||
+        /^https?:\/\/127\.0\.0\.1(:\d+)?$/i.test(origin));
+    res.setHeader('Access-Control-Allow-Origin', isCapacitorOrLocalOrigin ? origin : '*');
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.status(200).json({ ok: true });
   });

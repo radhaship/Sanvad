@@ -100,16 +100,6 @@ import {
   signInWithBasicGoogle,
 } from './lib/firebase';
 import {
-  decryptE2EEMessage,
-  E2EE_DECRYPTING_MARKER,
-  encryptE2EEMessage,
-  getOrGenerateUserKeyPair,
-  getOwnPublicKey,
-  getPeerPublicKey,
-  importE2EEKeyBundle,
-  loadUserKeyRing,
-} from './lib/e2e';
-import {
   askBaatCheetAI,
   BAATCHEET_AI_NAME,
   BAATCHEET_AI_PUBLIC_PROFILE,
@@ -285,16 +275,11 @@ export default function App() {
   });
   const [showPollModal, setShowPollModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
-  const [profileFocusEncryption, setProfileFocusEncryption] = useState(false);
   const [showInfoDrawer, setShowInfoDrawer] = useState(false);
   const [showMeetModal, setShowMeetModal] = useState(false);
   const [showWallpaperModal, setShowWallpaperModal] = useState(false);
   const [showStarredModal, setShowStarredModal] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(false);
-  const [decryptedCache, setDecryptedCache] = useState<
-    Record<string, { cipher: string; plain: string }>
-  >({});
-  const [e2eeKeyRing, setE2eeKeyRing] = useState<CryptoKey[]>([]);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showMobileExtras, setShowMobileExtras] = useState(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
@@ -597,47 +582,6 @@ export default function App() {
   }, []);
 
   const currentUid = currentUser?.uid ?? null;
-
-  // Initialize E2EE user keypair & persistent key ring
-  useEffect(() => {
-    setE2eeKeyRing([]);
-    setDecryptedCache({});
-    if (!currentUid) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        await getOrGenerateUserKeyPair(currentUid);
-        const ring = await loadUserKeyRing(currentUid);
-        if (!cancelled) {
-          setE2eeKeyRing(ring);
-        }
-      } catch (err) {
-        console.error('Failed to initialize E2EE key ring:', err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [currentUid]);
-
-  // Decrypt incoming or edited E2EE messages once key ring is ready
-  useEffect(() => {
-    if (e2eeKeyRing.length === 0) return;
-    messages.forEach((msg) => {
-      if (!msg.text.startsWith('ENC:')) return;
-      const cached = decryptedCache[msg.id];
-      if (cached && cached.cipher === msg.text) return;
-      void decryptE2EEMessage(msg.text, e2eeKeyRing).then((decrypted) => {
-        setDecryptedCache((prev) => {
-          const existing = prev[msg.id];
-          if (existing && existing.cipher === msg.text && existing.plain === decrypted) {
-            return prev;
-          }
-          return { ...prev, [msg.id]: { cipher: msg.text, plain: decrypted } };
-        });
-      });
-    });
-  }, [messages, decryptedCache, e2eeKeyRing]);
 
   const readReceiptsEnabled = currentUser?.readReceiptsEnabled !== false;
   const readReceiptsEnabledRef = useRef<boolean>(readReceiptsEnabled);
@@ -1955,24 +1899,7 @@ export default function App() {
     }
 
     try {
-      let finalMessageText = text;
-      if (activeChat.type === 'direct' && !isBaatCheetAIChat(activeChat)) {
-        const peerUid = activeChat.memberUids.find((u) => u !== currentUid);
-        if (peerUid) {
-          try {
-            const [peerPub, ownPub] = await Promise.all([
-              getPeerPublicKey(peerUid),
-              getOwnPublicKey(currentUser.uid),
-            ]);
-            if (peerPub && ownPub) {
-              finalMessageText = await encryptE2EEMessage(text, [peerPub, ownPub]);
-            }
-          } catch (e2eeErr) {
-            console.error('E2EE encryption failed, sending plaintext:', e2eeErr);
-          }
-        }
-      }
-      await sendTextMessage(activeChat, currentUser, finalMessageText, mentionedUids, replySnapshot);
+      await sendTextMessage(activeChat, currentUser, text, mentionedUids, replySnapshot);
       playSendMessageSound();
       if (isBaatCheetAIChat(activeChat)) {
         void triggerBotReply(activeChat, text);
@@ -3754,14 +3681,7 @@ export default function App() {
                         </div>
                       )}
                       <MessageBubble
-                        message={{
-                          ...msg,
-                          text: msg.text.startsWith('ENC:')
-                            ? decryptedCache[msg.id]?.cipher === msg.text
-                              ? decryptedCache[msg.id].plain
-                              : E2EE_DECRYPTING_MARKER
-                            : msg.text,
-                        }}
+                        message={msg}
                         chat={activeChat}
                         currentUid={currentUser.uid}
                         currentUserName={currentUser.displayName}
@@ -3829,34 +3749,9 @@ export default function App() {
                         onJumpToMessage={handleJumpToMessage}
                         onEdit={async (id, type, newText) => {
                           const mentioned = extractMentionedUids(newText, activeMembers);
-                          let payloadText = newText;
-                          if (
-                            type === 'text' &&
-                            activeChat.type === 'direct' &&
-                            !isBaatCheetAIChat(activeChat)
-                          ) {
-                            const peerUid = activeChat.memberUids.find((u) => u !== currentUser.uid);
-                            if (peerUid) {
-                              try {
-                                const [peerPub, ownPub] = await Promise.all([
-                                  getPeerPublicKey(peerUid),
-                                  getOwnPublicKey(currentUser.uid),
-                                ]);
-                                if (peerPub && ownPub) {
-                                  payloadText = await encryptE2EEMessage(newText, [peerPub, ownPub]);
-                                }
-                              } catch (e2eeErr) {
-                                console.error('E2EE edit encryption failed:', e2eeErr);
-                              }
-                            }
-                          }
-                          await editOwnMessage(activeChat.id, id, type, payloadText, mentioned);
+                          await editOwnMessage(activeChat.id, id, type, newText, mentioned);
                         }}
                         onDelete={(id) => void deleteOwnMessage(activeChat.id, id)}
-                        onOpenEncryptionSync={() => {
-                          setProfileFocusEncryption(true);
-                          setShowProfileModal(true);
-                        }}
                       />
                     </React.Fragment>
                   );
@@ -4447,20 +4342,12 @@ export default function App() {
             if (!enabled) setIsAppLocked(false);
           }}
           onUnblockUser={(targetUid) => toggleBlockUser(currentUser.uid, blockedUids, targetUid)}
-          focusEncryption={profileFocusEncryption}
-          onImportE2EEKey={async (rawCode) => {
-            const res = await importE2EEKeyBundle(currentUser.uid, rawCode);
-            setE2eeKeyRing(res.keyRing);
-            setDecryptedCache({});
-            return { restoredCount: res.restoredCount };
-          }}
           onToggleTheme={() => setIsDark((d) => !d)}
           onOpenWallpaper={() => setShowWallpaperModal(true)}
           onOpenTutorial={() => setShowTutorialModal(true)}
           onNotificationStateChange={() => setNotifTick((t) => t + 1)}
           onSignOut={handleSignOut}
           onClose={() => {
-            setProfileFocusEncryption(false);
             setShowProfileModal(false);
           }}
         />
@@ -4471,11 +4358,7 @@ export default function App() {
           chat={activeChat}
           currentUid={currentUser.uid}
           members={activeMembers}
-          messages={visibleMessages.map((m) =>
-            m.text.startsWith('ENC:') && decryptedCache[m.id]?.cipher === m.text
-              ? { ...m, text: decryptedCache[m.id].plain }
-              : m
-          )}
+          messages={visibleMessages}
           isPinned={pinnedChatIds.includes(activeChat.id)}
           isArchived={archivedChatIds.includes(activeChat.id)}
           isMuted={isActiveChatMuted}

@@ -24,9 +24,14 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { isE2EEPlaceholderText } from '../lib/e2e';
 import { compressAvatarImage } from '../lib/imageUtils';
-import { formatFileSize, formatLastSeen, isUserRecentlyOnline, LIMITS } from '../lib/validation';
+import {
+  formatFileSize,
+  formatLastSeen,
+  isLegacyEncryptedText,
+  isUserRecentlyOnline,
+  LIMITS,
+} from '../lib/validation';
 import {
   addMemberToGroup,
   leaveGroup,
@@ -326,7 +331,7 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
                     const lines = messages.map((m) => {
                       const timeStr = m.createdAt?.toDate?.()?.toLocaleString() ?? 'Recent';
                       const sender = m.senderName || 'User';
-                      const rawBody = isE2EEPlaceholderText(m.text) ? '[Encrypted message]' : m.text;
+                      const rawBody = isLegacyEncryptedText(m.text) ? '[Earlier encrypted message]' : m.text;
                       const content = m.type === 'image' ? (rawBody ? `[Photo: ${rawBody}]` : '[Photo]') : m.type === 'file' ? `[File: ${m.fileName}]` : m.type === 'audio' ? '[Voice Message]' : m.type === 'poll' ? `[Poll: ${rawBody}]` : m.type === 'meet' ? '[Google Meet Call]' : rawBody;
                       return `[${timeStr}] ${sender}: ${content}`;
                     });

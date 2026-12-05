@@ -135,6 +135,15 @@ export function formatFileSize(bytes: number | undefined): string {
   return `${(kb / 1024).toFixed(1)} MB`;
 }
 
+export function isLegacyEncryptedText(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    trimmed.startsWith('ENC:') ||
+    trimmed === '__SANVAD_E2EE_UNDECRYPTABLE__' ||
+    trimmed === '__SANVAD_E2EE_DECRYPTING__'
+  );
+}
+
 export function buildMessageReply(
   message: ChatMessage,
   senderNameOverride?: string
@@ -156,8 +165,8 @@ export function buildMessageReply(
       ? message.text.trim() || 'Poll'
       : message.type === 'meet'
       ? message.text.trim() || 'Google Meet video call'
-      : message.text.trim().startsWith('ENC:') || message.text.trim().startsWith('__SANVAD_E2EE_')
-      ? '🔒 Encrypted message'
+      : isLegacyEncryptedText(message.text)
+      ? 'Earlier encrypted message'
       : message.text.trim();
 
   return {

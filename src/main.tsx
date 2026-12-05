@@ -2,8 +2,11 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+import { isNativeCapacitor, setupCapacitorBackButton } from './lib/capacitor';
 
-if ('serviceWorker' in navigator) {
+if (isNativeCapacitor()) {
+  setupCapacitorBackButton();
+} else if ('serviceWorker' in navigator) {
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (refreshing) return;

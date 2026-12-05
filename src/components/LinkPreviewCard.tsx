@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Globe, Play, X } from 'lucide-react';
+import { buildApiUrl } from '../lib/apiBase';
 
 export interface LinkPreviewData {
   url: string;
@@ -86,7 +87,9 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, isOwn }) 
 
     const fetchPreview = async () => {
       try {
-        const res = await fetch(`/api/link-preview?url=${encodeURIComponent(url)}`);
+        const res = await fetch(
+          buildApiUrl(`/api/link-preview?url=${encodeURIComponent(url)}`)
+        );
         if (!res.ok) {
           if (!cancelled) {
             if (!fallbackYtId) {
