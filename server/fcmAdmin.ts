@@ -189,6 +189,21 @@ export async function handleSendFcmPush(params: {
     return { status: 400, payload: { error: 'Valid chatId is required.' } };
   }
 
+  // Without explicit service account credentials in FIREBASE_SERVICE_ACCOUNT_JSON,
+  // the server environment lacks IAM permissions to read Firestore/FCM for push dispatch.
+  // Gracefully skip so message delivery and chat functionality are never interrupted.
+  if (!hasExplicitCredential) {
+    return {
+      status: 200,
+      payload: {
+        ok: true,
+        sent: 0,
+        skipped: 'no_service_account',
+        message: 'FCM push skipped: Server-side FIREBASE_SERVICE_ACCOUNT_JSON is not configured.',
+      },
+    };
+  }
+
   const title = sanitizeText(params.body?.title, 64, 'Sanvad');
   const bodyText = sanitizeText(params.body?.body, 180, 'New message');
   const safeAvatar = sanitizeHttpsAvatar(params.body?.senderAvatar);
@@ -342,10 +357,14 @@ export async function handleSendFcmPush(params: {
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to send FCM notification.';
-    console.error('FCM push send error:', message.slice(0, 200));
+    console.warn('FCM push dispatch skipped:', message.slice(0, 200));
     return {
-      status: 500,
-      payload: { error: 'Could not dispatch push notifications.' },
+      status: 200,
+      payload: {
+        ok: false,
+        skipped: 'send_failed',
+        error: message.slice(0, 160),
+      },
     };
   }
 }

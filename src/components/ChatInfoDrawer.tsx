@@ -38,6 +38,8 @@ import {
   lookupUserByHandle,
   removeMemberFromGroup,
   updateGroupInfo,
+  exportChatMessagesToJSON,
+  importChatMessagesFromJSON,
 } from '../services/chatService';
 import type { Chat, ChatMessage, DisappearingDuration, PublicUser } from '../types/chat';
 import { Avatar } from './Avatar';
@@ -115,6 +117,8 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const jsonFileRef = useRef<HTMLInputElement>(null);
+  const [importingJson, setImportingJson] = useState(false);
 
   const sharedPhotos = messages.filter((m) => m.type === 'image' && m.imageData && !m.viewOnce);
   const sharedFiles = messages.filter((m) => m.type === 'file' && m.fileData);
@@ -348,6 +352,48 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
                   <Download className="w-3.5 h-3.5" />
                   <span>Export (.txt)</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void exportChatMessagesToJSON(chat.id, isGroup ? chat.name : (otherMember?.displayName || 'Chat'))}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  title="Export chat messages to JSON backup file"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export (.json)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => jsonFileRef.current?.click()}
+                  disabled={importingJson}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                  title="Import and restore chat messages from JSON backup file"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{importingJson ? 'Restoring...' : 'Import (.json)'}</span>
+                </button>
+                <input
+                  ref={jsonFileRef}
+                  type="file"
+                  accept="application/json"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setError(null);
+                    setImportingJson(true);
+                    try {
+                      const text = await file.text();
+                      const count = await importChatMessagesFromJSON(chat.id, text, currentUid);
+                      setError(null);
+                      alert(`Successfully restored ${count} messages into chat!`);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Failed to import JSON backup.');
+                    } finally {
+                      setImportingJson(false);
+                      if (e.target) e.target.value = '';
+                    }
+                  }}
+                />
                 <button
                   type="button"
                   onClick={() => {

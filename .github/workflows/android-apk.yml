@@ -55,6 +55,7 @@ jobs:
       - name: Build Debug APK
         working-directory: android
         run: |
+          keytool -list -v -keystore app/debug.keystore -storetype PKCS12 -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1|SHA256" || true
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 

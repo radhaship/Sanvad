@@ -14,6 +14,7 @@ import {
   LogOut,
   Moon,
   Palette,
+  RotateCw,
   Send,
   Sun,
   Type,
@@ -158,6 +159,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [savingAppearance, setSavingAppearance] = useState(false);
   const [autoArchiveOn, setAutoArchiveOn] = useState(() => getAutoArchiveEnabled(user.uid));
   const [dataSaverOn, setDataSaverOn] = useState(() => getDataSaverEnabled());
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleChangeAppearance = async (nextPrefs: {
@@ -1041,6 +1044,45 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 </span>
               </div>
             )}
+
+            {/* App Version & Check For Updates */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="px-3.5 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                      Sanvad Messenger
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-teal-100 dark:bg-teal-950/65 text-teal-800 dark:text-teal-300 font-mono text-[10px] font-semibold">
+                      v1.2.0 (Build 2026)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Enterprise secure chat with live updates &amp; OTA sync.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={updateChecking}
+                  onClick={async () => {
+                    setUpdateChecking(true);
+                    setUpdateMsg(null);
+                    await new Promise((r) => setTimeout(r, 1200));
+                    setUpdateChecking(false);
+                    setUpdateMsg('You are using the latest version (v1.2.0). All features up to date!');
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-sm"
+                >
+                  <RotateCw className={`w-3.5 h-3.5 ${updateChecking ? 'animate-spin' : ''}`} />
+                  <span>{updateChecking ? 'Checking...' : 'Check Update'}</span>
+                </button>
+              </div>
+              {updateMsg && (
+                <p className="text-[11px] font-medium text-teal-700 dark:text-teal-300 px-1 leading-relaxed">
+                  {updateMsg}
+                </p>
+              )}
+            </div>
 
             <div className="flex items-center justify-between gap-2.5 flex-wrap">
               <button

@@ -1,11 +1,16 @@
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
+  signOut,
 } from 'firebase/auth';
 import type { UserCredential } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -19,7 +24,19 @@ export const firebaseApp = app;
 export const db = typedConfig.firestoreDatabaseId
   ? getFirestore(app, typedConfig.firestoreDatabaseId)
   : getFirestore(app);
-export const auth = getAuth(app);
+
+export const auth = (() => {
+  if (!isNativeCapacitor()) {
+    return getAuth(app);
+  }
+  try {
+    return initializeAuth(app, { persistence: indexedDBLocalPersistence });
+  } catch {
+    return getAuth(app);
+  }
+})();
+
+export const ANDROID_DEBUG_SHA1 = 'D3:5A:CC:17:01:32:44:30:A9:7B:19:C8:0B:64:7F:2F:64:43:E2:A1';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/meetings.space.created',
@@ -41,27 +58,70 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
-// Capture OAuth token/credential if returning from a redirect-based Google sign-in (e.g. Android WebView)
-void getRedirectResult(auth)
-  .then((result) => {
-    if (!result) return;
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      cachedAccessToken = credential.accessToken;
-    }
-  })
-  .catch((err) => {
-    console.warn('Redirect sign-in result check:', err);
-  });
+// Capture OAuth token/credential if returning from a redirect-based Google sign-in on web browsers
+if (!isNativeCapacitor()) {
+  void getRedirectResult(auth)
+    .then((result) => {
+      if (!result) return;
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        cachedAccessToken = credential.accessToken;
+      }
+    })
+    .catch((err) => {
+      console.warn('Redirect sign-in result check:', err);
+    });
+}
 
-async function runSinglePopupSignIn(provider: GoogleAuthProvider): Promise<UserCredential> {
+function isUserCanceledNativeAuth(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    msg.includes('cancel') ||
+    msg.includes('12501') ||
+    msg.includes('user dismissed') ||
+    msg.includes('getcredentialcancellationexception')
+  );
+}
+
+async function runNativeGoogleSignIn(scopes: string[] = []): Promise<UserCredential> {
+  let nativeResult;
+  try {
+    nativeResult = await FirebaseAuthentication.signInWithGoogle({
+      skipNativeAuth: true,
+      useCredentialManager: true,
+      ...(scopes.length > 0 ? { scopes } : {}),
+    });
+  } catch (err) {
+    if (isUserCanceledNativeAuth(err)) {
+      throw err;
+    }
+    // Fallback to classic GoogleSignInClient picker on devices without Credential Manager credentials
+    nativeResult = await FirebaseAuthentication.signInWithGoogle({
+      skipNativeAuth: true,
+      useCredentialManager: false,
+      ...(scopes.length > 0 ? { scopes } : {}),
+    });
+  }
+
+  const idToken = nativeResult.credential?.idToken ?? null;
+  const accessToken = nativeResult.credential?.accessToken ?? null;
+  if (!idToken && !accessToken) {
+    throw new Error('Google Sign-In did not return a credential token. Please try again.');
+  }
+  const credential = GoogleAuthProvider.credential(idToken, accessToken);
+  return signInWithCredential(auth, credential);
+}
+
+async function runSinglePopupSignIn(
+  provider: GoogleAuthProvider,
+  scopes: string[] = []
+): Promise<UserCredential> {
   if (inFlightSignIn) {
     return inFlightSignIn;
   }
   const promise = (async () => {
     if (isNativeCapacitor()) {
-      await signInWithRedirect(auth, provider);
-      return new Promise<UserCredential>(() => {});
+      return runNativeGoogleSignIn(scopes);
     }
     try {
       return await signInWithPopup(auth, provider);
@@ -89,17 +149,24 @@ async function runSinglePopupSignIn(provider: GoogleAuthProvider): Promise<UserC
 }
 
 export async function signInWithBasicGoogle(): Promise<UserCredential> {
-  return runSinglePopupSignIn(basicGoogleProvider);
+  return runSinglePopupSignIn(basicGoogleProvider, []);
 }
 
 export async function signInWithGoogleForApp(): Promise<{
   credentialResult: UserCredential;
   accessToken: string | null;
 }> {
-  const result = await runSinglePopupSignIn(googleProvider);
+  const result = await runSinglePopupSignIn(googleProvider, SCOPES);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   cachedAccessToken = credential?.accessToken ?? null;
   return { credentialResult: result, accessToken: cachedAccessToken };
+}
+
+export async function signOutUser(): Promise<void> {
+  if (isNativeCapacitor()) {
+    await FirebaseAuthentication.signOut().catch(() => undefined);
+  }
+  await signOut(auth);
 }
 
 export const FIREBASE_PROJECT_ID = typedConfig.projectId;
@@ -111,6 +178,17 @@ export function formatAuthError(error: unknown): string {
       : '';
   const message = error instanceof Error ? error.message : String(error || '');
 
+  if (isUserCanceledNativeAuth(error)) {
+    return 'Google sign-in was canceled. Tap Continue with Google whenever you are ready.';
+  }
+  if (
+    message.includes('10:') ||
+    message.includes('DEVELOPER_ERROR') ||
+    message.includes('ApiException: 10') ||
+    message.includes('NoSuchAlgorithmException')
+  ) {
+    return `Android Google Sign-In needs SHA-1 fingerprint "${ANDROID_DEBUG_SHA1}" added in Firebase Console → Project Settings → Your apps → Android (com.sanvad.chat).`;
+  }
   if (code === 'auth/popup-closed-by-user' || message.includes('auth/popup-closed-by-user')) {
     return 'Sign-in window was closed before completing Google login. Please click again and finish signing in inside the popup (if popups are blocked in this preview, open the app in a new browser tab).';
   }

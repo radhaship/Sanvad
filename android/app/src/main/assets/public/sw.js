@@ -91,7 +91,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "288694add99a3e4ff135f8f1bb0da1fa"
   }, {
     "url": "index.html",
-    "revision": "9fa167b6a29c459fb2a8849c7c57e530"
+    "revision": "2bb8e4dd3529f5368313f761c91e03c1"
   }, {
     "url": "icon.svg",
     "revision": "a13834a46a092d01851fada355dcfdc0"
@@ -102,13 +102,19 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-CsnhhgPO.js",
+    "url": "assets/web-WrZmFGNb.js",
     "revision": null
   }, {
-    "url": "assets/index-CuNHo8vS.css",
+    "url": "assets/web-5TOfKtqK.js",
     "revision": null
   }, {
-    "url": "assets/index-BCQfk08L.js",
+    "url": "assets/index-DlZ1LLKS.js",
+    "revision": null
+  }, {
+    "url": "assets/index-C2_yHgBh.css",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_359f1e96.png",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",

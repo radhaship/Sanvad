@@ -2796,4 +2796,111 @@ export async function saveSystemCompressorUrl(
   }
 }
 
+export async function exportChatMessagesToJSON(chatId: string, chatTitle?: string): Promise<void> {
+  const messagesRef = collection(db, 'chats', chatId, 'messages');
+  const q = query(messagesRef, orderBy('createdAt', 'asc'), limit(500));
+  const snap = await getDocs(q);
+  const messages = snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      ...data,
+      createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now(),
+      updatedAt: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+      editedAt: data.editedAt?.toMillis ? data.editedAt.toMillis() : null,
+    };
+  });
+
+  const exportData = {
+    version: 1,
+    app: 'Sanvad',
+    chatId,
+    chatTitle: chatTitle || 'Chat Backup',
+    exportedAt: new Date().toISOString(),
+    messages,
+  };
+
+  const jsonString = JSON.stringify(exportData, null, 2);
+  const blob = new Blob([jsonString], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `sanvad-chat-${chatId.slice(0, 8)}-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export async function importChatMessagesFromJSON(
+  chatId: string,
+  jsonString: string,
+  currentUserUid: string
+): Promise<number> {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(jsonString);
+  } catch {
+    throw new Error('Invalid JSON file format.');
+  }
+
+  const messages = Array.isArray(parsed?.messages)
+    ? parsed.messages
+    : Array.isArray(parsed)
+    ? parsed
+    : [];
+  if (messages.length === 0) {
+    throw new Error('No messages found in backup file.');
+  }
+
+  let importedCount = 0;
+  for (let i = 0; i < messages.length; i += 400) {
+    const chunk = messages.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const m of chunk) {
+      const msgId = typeof m.id === 'string' && m.id ? m.id : generateRandomId('msg', 16);
+      const msgRef = doc(db, 'chats', chatId, 'messages', msgId);
+
+      const createdAtTimestamp = m.createdAt
+        ? Timestamp.fromMillis(Number(m.createdAt) || Date.now())
+        : serverTimestamp();
+      const updatedAtTimestamp = m.updatedAt
+        ? Timestamp.fromMillis(Number(m.updatedAt) || Date.now())
+        : serverTimestamp();
+
+      batch.set(
+        msgRef,
+        {
+          id: msgId,
+          chatId: chatId,
+          senderId: typeof m.senderId === 'string' ? m.senderId : currentUserUid,
+          senderName: typeof m.senderName === 'string' ? m.senderName : 'Restored User',
+          type: typeof m.type === 'string' ? m.type : 'text',
+          text: typeof m.text === 'string' ? m.text : '',
+          imageData: typeof m.imageData === 'string' ? m.imageData : '',
+          audioData: typeof m.audioData === 'string' ? m.audioData : '',
+          audioDuration: typeof m.audioDuration === 'number' ? m.audioDuration : 0,
+          fileData: typeof m.fileData === 'string' ? m.fileData : '',
+          fileName: typeof m.fileName === 'string' ? m.fileName : '',
+          fileSize: typeof m.fileSize === 'number' ? m.fileSize : 0,
+          fileMime: typeof m.fileMime === 'string' ? m.fileMime : '',
+          pollId: typeof m.pollId === 'string' ? m.pollId : '',
+          mentions: Array.isArray(m.mentions) ? m.mentions : [],
+          reactions: typeof m.reactions === 'object' && m.reactions !== null ? m.reactions : {},
+          visibleToUids: Array.isArray(m.visibleToUids) ? m.visibleToUids : [currentUserUid],
+          deliveredTo: Array.isArray(m.deliveredTo) ? m.deliveredTo : [currentUserUid],
+          readBy: Array.isArray(m.readBy) ? m.readBy : [currentUserUid],
+          createdAt: createdAtTimestamp,
+          updatedAt: updatedAtTimestamp,
+        },
+        { merge: true }
+      );
+      importedCount++;
+    }
+    await batch.commit();
+  }
+
+  return importedCount;
+}
+
+
 

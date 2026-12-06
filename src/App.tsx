@@ -49,7 +49,7 @@ import {
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -98,6 +98,7 @@ import {
   handleFirestoreError,
   OperationType,
   signInWithBasicGoogle,
+  signOutUser,
 } from './lib/firebase';
 import {
   askBaatCheetAI,
@@ -1788,7 +1789,7 @@ export default function App() {
       await updatePresence(firebaseUser.uid, false);
     }
     clearInMemoryGoogleAccessToken();
-    await signOut(auth);
+    await signOutUser();
     setShowProfileModal(false);
   };
 
