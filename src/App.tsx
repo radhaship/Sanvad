@@ -107,9 +107,11 @@ import {
   BAATCHEET_AI_UID,
   isBaatCheetAIChat,
 } from './lib/aiBot';
+import { isNativeCapacitor } from './lib/capacitor';
 import { compressChatPhoto } from './lib/imageUtils';
 import { resolveSystemCompressorUrl } from './lib/compressorLink';
 import {
+  consumePendingNativeOpenChatId,
   dismissPushPromptBanner,
   enableAndRegisterFcmNotifications,
   getNotificationPermission,
@@ -124,19 +126,32 @@ import {
   setPushAlertsEnabled,
   showMessagePushNotification,
   subscribeForegroundFcmMessages,
+  subscribeNativePushEvents,
   syncActiveChatToServiceWorker,
+  syncNativeNotificationPermission,
 } from './lib/notifications';
+import {
+  AUTO_ARCHIVE_INACTIVITY_MS,
+  getAutoArchiveEnabled,
+  getAutoArchiveExemptMap,
+  markChatAutoArchiveExempt,
+  PREFS_CHANGED_EVENT,
+} from './lib/preferences';
 import {
   buildMessageReply,
   extractMentionedUids,
+  formatAudioDuration,
   formatChatListTime,
   formatDayDivider,
   formatFileSize,
   formatLastSeen,
+  generateRandomId,
   isUserRecentlyOnline,
   LIMITS,
+  sanitizeChatPreviewText,
 } from './lib/validation';
 import {
+  autoArchiveInactiveChats,
   createPollMessage,
   deleteChatForSelf,
   deleteGroupChatPermanently,
@@ -211,6 +226,11 @@ const COMPOSER_EMOJIS = [
   '❤️', '🔥', '🎉', '👏', '🤔', '😊', '🙌', '✨',
   '💯', '🤝', '😅', '🥳', '🚀', '⭐', '💬', '👀',
 ];
+
+type OutboxEntry = {
+  message: ChatMessage;
+  retryFn: () => Promise<void>;
+};
 
 export default function App() {
   const [isDark, setIsDark] = useState(() => {
@@ -308,6 +328,12 @@ export default function App() {
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [activeMessageActionId, setActiveMessageActionId] = useState<string | null>(null);
   const [aiThinkingChats, setAiThinkingChats] = useState<Record<string, boolean>>({});
+  const [outboxByChat, setOutboxByChat] = useState<Record<string, OutboxEntry[]>>({});
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [autoArchiveEnabled, setAutoArchiveEnabled] = useState(true);
+  const [pendingDeepLinkChatId, setPendingDeepLinkChatId] = useState<string | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const fileAttachmentInputRef = useRef<HTMLInputElement>(null);
@@ -315,6 +341,8 @@ export default function App() {
   const feedScrollRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const deepLinkHandledRef = useRef(false);
+  const autoArchiveAttemptedRef = useRef<Set<string>>(new Set());
+  const outboxRef = useRef<Record<string, OutboxEntry[]>>({});
   const baatCheetInitUidRef = useRef<string | null>(null);
   const lastTypingEmitRef = useRef<number>(0);
   const typingDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -332,6 +360,7 @@ export default function App() {
   const isPrependingOlderRef = useRef(false);
   const handledCallIdsRef = useRef<Set<string>>(new Set());
   const activeChatIdRef = useRef<string | null>(activeChatId);
+  outboxRef.current = outboxByChat;
 
   const messages = useMemo(() => {
     const merged = new Map<string, ChatMessage>();
@@ -605,6 +634,7 @@ export default function App() {
   useEffect(() => {
     prevChatLastMsgAtRef.current = {};
     fetchedProfileOnceRef.current.clear();
+    autoArchiveAttemptedRef.current.clear();
 
     if (!currentUid) {
       localViewedAtRef.current = {};
@@ -613,8 +643,10 @@ export default function App() {
       setUnreadCounts({});
       setAppLockEnabled(false);
       setIsAppLocked(false);
+      setAutoArchiveEnabled(true);
       return;
     }
+    setAutoArchiveEnabled(getAutoArchiveEnabled(currentUid));
     const hasPin = Boolean(getStoredAppLockHash(currentUid));
     setAppLockEnabled(hasPin);
     setIsAppLocked(hasPin);
@@ -643,6 +675,38 @@ export default function App() {
       setUnreadCounts(cachedUnread);
     }
   }, [currentUid]);
+
+  // Listen for preference toggles (e.g. Auto-Archive) from Settings
+  useEffect(() => {
+    const syncPrefs = () => {
+      if (currentUid) {
+        setAutoArchiveEnabled(getAutoArchiveEnabled(currentUid));
+      }
+    };
+    window.addEventListener(PREFS_CHANGED_EVENT, syncPrefs);
+    return () => window.removeEventListener(PREFS_CHANGED_EVENT, syncPrefs);
+  }, [currentUid]);
+
+  // Track connectivity & auto-retry failed outbox items when back online
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      Object.values(outboxRef.current).forEach((entries) => {
+        entries.forEach((entry) => {
+          if (entry.message.localStatus === 'failed') {
+            void entry.retryFn();
+          }
+        });
+      });
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const saveDraftForChat = useCallback(
     (chatId: string, text: string) => {
@@ -920,17 +984,16 @@ export default function App() {
     const processLink = async () => {
       try {
         if (openChatId) {
-          setMobileTab('chats');
-          setActiveChatId(openChatId);
+          setPendingDeepLinkChatId(openChatId);
         } else if (connectHandle) {
           const friend = await lookupUserByHandle(connectHandle);
           if (friend && friend.uid !== currentUser.uid) {
             const chatId = await startDirectChat(currentUser.uid, friend.uid);
-            setActiveChatId(chatId);
+            setPendingDeepLinkChatId(chatId);
           }
         } else if (joinCode) {
           const chatId = await joinGroupByInviteCode(currentUser.uid, joinCode);
-          setActiveChatId(chatId);
+          setPendingDeepLinkChatId(chatId);
         }
       } catch (err) {
         setBannerError(err instanceof Error ? err.message : 'Could not open invite link.');
@@ -940,6 +1003,57 @@ export default function App() {
     };
     void processLink();
   }, [currentUser]);
+
+  // Open pending notification / deep-link chat once unlocked and chats are ready
+  useEffect(() => {
+    if (!currentUser || isAppLocked || !pendingDeepLinkChatId) return;
+    const targetChat = chats.find((c) => c.id === pendingDeepLinkChatId);
+    if (!targetChat && chats.length === 0) return;
+
+    const targetId = pendingDeepLinkChatId;
+    setPendingDeepLinkChatId(null);
+    setMobileTab('chats');
+    setSearchQuery('');
+    const isTargetArchived = (currentUser.archivedChatIds ?? []).includes(targetId);
+    setChatFilter(isTargetArchived ? 'archived' : 'all');
+    void restoreDeletedChatVisibility(currentUser.uid, targetId, currentUser.deletedChats);
+    setActiveChatId(targetId);
+  }, [pendingDeepLinkChatId, currentUser, isAppLocked, chats]);
+
+  // Auto-Archive chats inactive for 30+ days (excluding pinned, AI, and manually unarchived chats)
+  useEffect(() => {
+    if (!currentUser || !autoArchiveEnabled || chats.length === 0) return;
+    const now = Date.now();
+    const archivedSet = new Set(currentUser.archivedChatIds ?? []);
+    const pinnedSet = new Set(currentUser.pinnedChatIds ?? []);
+    const exemptMap = getAutoArchiveExemptMap(currentUser.uid);
+    const deletedMap = currentUser.deletedChats ?? {};
+
+    const eligible = chats
+      .filter((chat) => {
+        if (chat.id === activeChatId) return false;
+        if (archivedSet.has(chat.id) || pinnedSet.has(chat.id)) return false;
+        if (isBaatCheetAIChat(chat)) return false;
+        if (exemptMap[chat.id]) return false;
+        if (autoArchiveAttemptedRef.current.has(chat.id)) return false;
+        const lastActivityMs =
+          chat.lastMessageAt?.toMillis() ?? chat.createdAt?.toMillis() ?? 0;
+        if (lastActivityMs <= 0) return false;
+        const deletedAtMs = deletedMap[chat.id] ?? 0;
+        if (deletedAtMs > 0 && lastActivityMs <= deletedAtMs) return false;
+        return now - lastActivityMs >= AUTO_ARCHIVE_INACTIVITY_MS;
+      })
+      .map((chat) => chat.id);
+
+    if (eligible.length === 0) return;
+    eligible.forEach((id) => autoArchiveAttemptedRef.current.add(id));
+    void autoArchiveInactiveChats(
+      currentUser.uid,
+      currentUser.archivedChatIds ?? [],
+      currentUser.pinnedChatIds ?? [],
+      eligible
+    );
+  }, [currentUser, chats, autoArchiveEnabled, activeChatId]);
 
   // Global directory listing is intentionally disabled so all users' names remain private.
 
@@ -1029,7 +1143,9 @@ export default function App() {
             notifyChat.type === 'group' && notifyChat.name
               ? `${senderDisplay} in ${notifyChat.name}`
               : senderDisplay;
-          const notifBody = notifyChat.lastMessageText || 'New message';
+          const notifBody =
+            sanitizeChatPreviewText(notifyChat.lastMessageText, notifyChat.lastMessageType) ||
+            'New message';
           void showMessagePushNotification({
             title: notifTitle,
             body: notifBody,
@@ -1292,6 +1408,23 @@ export default function App() {
         setLiveMessages(list);
         saveCachedChatMessages(currentUid, activeChatId, list);
 
+        if (list.length > 0 && outboxRef.current[activeChatId]?.length) {
+          const syncedIds = new Set(list.map((m) => m.id));
+          setOutboxByChat((prev) => {
+            const currentOutbox = prev[activeChatId];
+            if (!currentOutbox || currentOutbox.length === 0) return prev;
+            const remaining = currentOutbox.filter((entry) => !syncedIds.has(entry.message.id));
+            if (remaining.length === currentOutbox.length) return prev;
+            const next = { ...prev };
+            if (remaining.length === 0) {
+              delete next[activeChatId];
+            } else {
+              next[activeChatId] = remaining;
+            }
+            return next;
+          });
+        }
+
         const latestTs = list.reduce(
           (max, m) => Math.max(max, m.createdAt?.toMillis() ?? 0),
           0
@@ -1446,7 +1579,7 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', syncSwState);
   }, [activeChatId]);
 
-  // Auto-sync FCM device token when permission is granted + handle foreground FCM pushes
+  // Auto-sync FCM device token when permission is granted + handle foreground/tap FCM pushes
   useEffect(() => {
     if (!currentUid) {
       setPushBannerDismissed(true);
@@ -1454,11 +1587,19 @@ export default function App() {
     }
     setPushBannerDismissed(isPushPromptBannerDismissed(currentUid));
 
-    if (getNotificationPermission() === 'granted' && getPushAlertsEnabled()) {
-      void registerFcmDeviceToken(currentUid).then(() => {
-        setNotifTick((t) => t + 1);
-      });
+    const pendingChatId = consumePendingNativeOpenChatId();
+    if (pendingChatId) {
+      setPendingDeepLinkChatId(pendingChatId);
     }
+
+    void syncNativeNotificationPermission().then((perm) => {
+      setNotifTick((t) => t + 1);
+      if (perm === 'granted' && getPushAlertsEnabled()) {
+        void registerFcmDeviceToken(currentUid).then(() => {
+          setNotifTick((t) => t + 1);
+        });
+      }
+    });
 
     const unsubForeground = subscribeForegroundFcmMessages((payload) => {
       const data = payload.data || {};
@@ -1474,7 +1615,7 @@ export default function App() {
       const title =
         data.senderName || payload.notification?.title || 'Sanvad';
       const body =
-        data.messagePreview || payload.notification?.body || 'New message';
+        sanitizeChatPreviewText(data.messagePreview || payload.notification?.body) || 'New message';
       const icon =
         data.senderAvatar || payload.notification?.icon || undefined;
 
@@ -1488,8 +1629,26 @@ export default function App() {
       });
     });
 
+    const unsubNative = subscribeNativePushEvents({
+      onForeground: (notification) => {
+        const rawData = (notification?.data || {}) as Record<string, unknown>;
+        const chatId = typeof rawData.chatId === 'string' && rawData.chatId ? rawData.chatId : undefined;
+        if (chatId && mutedChatSetRef.current.has(chatId)) return;
+        if (chatId && activeChatIdRef.current === chatId && document.visibilityState === 'visible') {
+          return;
+        }
+        playNotificationChime();
+      },
+      onTapChat: (chatId) => {
+        if (chatId) {
+          setPendingDeepLinkChatId(chatId);
+        }
+      },
+    });
+
     return () => {
       unsubForeground();
+      unsubNative();
     };
   }, [currentUid]);
 
@@ -1498,15 +1657,13 @@ export default function App() {
     const handler = (ev: Event) => {
       const detail = (ev as CustomEvent<{ chatId?: string }>).detail;
       if (detail?.chatId) {
-        setMobileTab('chats');
-        setActiveChatId(detail.chatId);
+        setPendingDeepLinkChatId(detail.chatId);
       }
     };
     const swHandler = (ev: MessageEvent) => {
       const data = ev.data as { type?: string; chatId?: string } | null;
       if (data?.type === 'SANVAD_OPEN_CHAT' && data.chatId) {
-        setMobileTab('chats');
-        setActiveChatId(data.chatId);
+        setPendingDeepLinkChatId(data.chatId);
       }
     };
     window.addEventListener('sanvad:open-chat', handler);
@@ -1860,10 +2017,131 @@ export default function App() {
     [currentUser, messages]
   );
 
+  const sendWithOutbox = useCallback(
+    async (
+      chatId: string,
+      optimisticMessage: ChatMessage,
+      performSend: () => Promise<void>
+    ): Promise<boolean> => {
+      const upsertEntry = (entry: OutboxEntry) => {
+        setOutboxByChat((prev) => {
+          const list = prev[chatId] ?? [];
+          const idx = list.findIndex((item) => item.message.id === entry.message.id);
+          const nextList =
+            idx >= 0 ? list.map((item, i) => (i === idx ? entry : item)) : [...list, entry];
+          return { ...prev, [chatId]: nextList };
+        });
+      };
+
+      const removeEntry = () => {
+        setOutboxByChat((prev) => {
+          const list = prev[chatId];
+          if (!list || list.length === 0) return prev;
+          const nextList = list.filter((item) => item.message.id !== optimisticMessage.id);
+          const next = { ...prev };
+          if (nextList.length === 0) {
+            delete next[chatId];
+          } else {
+            next[chatId] = nextList;
+          }
+          return next;
+        });
+      };
+
+      const runAttempt = async (): Promise<boolean> => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          upsertEntry({
+            message: {
+              ...optimisticMessage,
+              pending: false,
+              localStatus: 'failed',
+              errorMessage: 'Offline · Tap retry when connected',
+            },
+            retryFn: async () => {
+              await runAttempt();
+            },
+          });
+          return false;
+        }
+
+        upsertEntry({
+          message: {
+            ...optimisticMessage,
+            pending: true,
+            localStatus: 'pending',
+            errorMessage: undefined,
+          },
+          retryFn: async () => {
+            await runAttempt();
+          },
+        });
+
+        let timeoutId: ReturnType<typeof setTimeout> | null = null;
+        try {
+          await Promise.race([
+            performSend(),
+            new Promise<never>((_, reject) => {
+              timeoutId = setTimeout(
+                () => reject(new Error('Weak network · Tap retry')),
+                14_000
+              );
+            }),
+          ]);
+          removeEntry();
+          playSendMessageSound();
+          return true;
+        } catch (err) {
+          upsertEntry({
+            message: {
+              ...optimisticMessage,
+              pending: false,
+              localStatus: 'failed',
+              errorMessage:
+                err instanceof Error && err.message
+                  ? err.message
+                  : 'Pending · Weak network',
+            },
+            retryFn: async () => {
+              await runAttempt();
+            },
+          });
+          return false;
+        } finally {
+          if (timeoutId) clearTimeout(timeoutId);
+        }
+      };
+
+      return runAttempt();
+    },
+    []
+  );
+
+  const retryOutboxMessage = useCallback(async (chatId: string, messageId: string) => {
+    const entry = outboxRef.current[chatId]?.find((item) => item.message.id === messageId);
+    if (!entry) return;
+    await entry.retryFn();
+  }, []);
+
+  const discardFailedOutboxMessage = useCallback((chatId: string, messageId: string) => {
+    setOutboxByChat((prev) => {
+      const list = prev[chatId];
+      if (!list) return prev;
+      const nextList = list.filter((item) => item.message.id !== messageId);
+      const next = { ...prev };
+      if (nextList.length === 0) {
+        delete next[chatId];
+      } else {
+        next[chatId] = nextList;
+      }
+      return next;
+    });
+  }, []);
+
   const handleSendText = async (e?: React.FormEvent, overrideText?: string) => {
     if (e) e.preventDefault();
     const rawText = overrideText ?? draftText;
     if (!activeChat || !currentUser || !rawText.trim() || sendingText) return;
+    const targetChat = activeChat;
     const text = rawText;
     const mentionedUids = extractMentionedUids(text, activeMembers);
     const replyTarget = overrideText ? null : replyingTo;
@@ -1877,7 +2155,7 @@ export default function App() {
     if (!overrideText) {
       latestDraftRef.current = '';
       setDraftText('');
-      saveDraftForChat(activeChat.id, '');
+      saveDraftForChat(targetChat.id, '');
       setReplyingTo(null);
     }
     setMentionDismissed(false);
@@ -1895,22 +2173,45 @@ export default function App() {
     if (typingPublishedRef.current) {
       typingPublishedRef.current = false;
       lastTypingEmitRef.current = 0;
-      void setTypingStatus(activeChat, currentUser, false);
+      void setTypingStatus(targetChat, currentUser, false);
     }
 
+    const clientMessageId = generateRandomId('msg', 16);
+    const optimisticMessage: ChatMessage = {
+      id: clientMessageId,
+      chatId: targetChat.id,
+      senderId: currentUser.uid,
+      senderName: currentUser.displayName,
+      type: 'text',
+      text: text.trim(),
+      imageData: '',
+      pollId: '',
+      mentions: mentionedUids,
+      reactions: {},
+      ...(replySnapshot ? { replyTo: replySnapshot } : {}),
+      visibleToUids: targetChat.memberUids,
+      deliveredTo: [currentUser.uid],
+      readBy: [currentUser.uid],
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+      pending: true,
+      localStatus: 'pending',
+    };
+
     try {
-      await sendTextMessage(activeChat, currentUser, text, mentionedUids, replySnapshot);
-      playSendMessageSound();
-      if (isBaatCheetAIChat(activeChat)) {
-        void triggerBotReply(activeChat, text);
+      const sent = await sendWithOutbox(targetChat.id, optimisticMessage, () =>
+        sendTextMessage(
+          targetChat,
+          currentUser,
+          text,
+          mentionedUids,
+          replySnapshot,
+          clientMessageId
+        )
+      );
+      if (sent && isBaatCheetAIChat(targetChat)) {
+        void triggerBotReply(targetChat, text);
       }
-    } catch (err) {
-      if (!overrideText) {
-        setDraftText(text);
-        saveDraftForChat(activeChat.id, text);
-        setReplyingTo(replyTarget);
-      }
-      setBannerError(err instanceof Error ? err.message : 'Failed to send message.');
     } finally {
       setSendingText(false);
     }
@@ -1950,6 +2251,7 @@ export default function App() {
       return;
     }
 
+    const targetChat = activeChat;
     setSendingFile(true);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -1961,22 +2263,49 @@ export default function App() {
       const replySnapshot = replyingTo
         ? buildMessageReply(
             replyingTo,
-            publicUsers[replyingTo.senderId]?.displayName || replyingTo.senderName
+            resolvedPublicUsers[replyingTo.senderId]?.displayName || replyingTo.senderName
           )
         : null;
-      await sendFileMessage(
-        activeChat,
-        currentUser,
-        dataUrl,
-        file.name,
-        file.size,
-        file.type || 'application/octet-stream',
-        replySnapshot
-      );
-      playSendMessageSound();
+      const clientMessageId = generateRandomId('msg', 16);
+      const optimisticMessage: ChatMessage = {
+        id: clientMessageId,
+        chatId: targetChat.id,
+        senderId: currentUser.uid,
+        senderName: currentUser.displayName,
+        type: 'file',
+        text: `${file.name} (${formatFileSize(file.size)})`,
+        imageData: '',
+        fileData: dataUrl,
+        fileName: file.name,
+        fileSize: file.size,
+        fileMime: file.type || 'application/octet-stream',
+        pollId: '',
+        mentions: [],
+        reactions: {},
+        ...(replySnapshot ? { replyTo: replySnapshot } : {}),
+        visibleToUids: targetChat.memberUids,
+        deliveredTo: [currentUser.uid],
+        readBy: [currentUser.uid],
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+        pending: true,
+        localStatus: 'pending',
+      };
       setReplyingTo(null);
+      await sendWithOutbox(targetChat.id, optimisticMessage, () =>
+        sendFileMessage(
+          targetChat,
+          currentUser,
+          dataUrl,
+          file.name,
+          file.size,
+          file.type || 'application/octet-stream',
+          replySnapshot,
+          clientMessageId
+        )
+      );
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to send file.');
+      setBannerError(err instanceof Error ? err.message : 'Failed to read selected file.');
     } finally {
       setSendingFile(false);
     }
@@ -2070,9 +2399,10 @@ export default function App() {
       }
       if (!q) return true;
       const meta = getChatDisplay(chat);
+      const cleanPreview = sanitizeChatPreviewText(chat.lastMessageText, chat.lastMessageType);
       return (
         meta.title.toLowerCase().includes(q) ||
-        chat.lastMessageText.toLowerCase().includes(q)
+        cleanPreview.toLowerCase().includes(q)
       );
     });
 
@@ -2106,7 +2436,7 @@ export default function App() {
     const deletedAtMs = deletedChatsMap[activeChat.id] ?? 0;
     const disappearSec = activeChat.disappearingSeconds ?? 0;
     const now = Date.now();
-    return messages.filter((m) => {
+    const confirmed = messages.filter((m) => {
       const msgMs = m.createdAt?.toMillis() ?? Number.MAX_SAFE_INTEGER;
       if (deletedAtMs > 0 && msgMs <= deletedAtMs) return false;
       if (disappearSec > 0 && m.createdAt && now - msgMs >= disappearSec * 1000) {
@@ -2114,7 +2444,12 @@ export default function App() {
       }
       return true;
     });
-  }, [messages, activeChat, deletedChatsMap]);
+    const confirmedIds = new Set(confirmed.map((m) => m.id));
+    const queued = (outboxByChat[activeChat.id] || [])
+      .map((entry) => entry.message)
+      .filter((m) => !confirmedIds.has(m.id));
+    return queued.length > 0 ? [...confirmed, ...queued] : confirmed;
+  }, [messages, activeChat, deletedChatsMap, outboxByChat]);
 
   const directoryList = useMemo(() => Object.values(publicUsers), [publicUsers]);
   const groupChats = useMemo(() => chats.filter((c) => c.type === 'group'), [chats]);
@@ -2197,9 +2532,11 @@ export default function App() {
   }, [notifTick]);
 
   const handleQuickNotificationToggle = async () => {
-    const perm = getNotificationPermission();
+    const perm = isNativeCapacitor()
+      ? await syncNativeNotificationPermission()
+      : getNotificationPermission();
     if (perm === 'unsupported') {
-      setBannerError('Notifications are not supported in this browser.');
+      setBannerError('Notifications are not supported on this device.');
       return;
     }
     if (perm === 'default') {
@@ -2218,7 +2555,11 @@ export default function App() {
       return;
     }
     if (perm === 'denied') {
-      setBannerError('Notifications are blocked in browser site settings. Open App Guide for help.');
+      setBannerError(
+        isNativeCapacitor()
+          ? 'Notifications are blocked. Allow them in Android Settings > Apps > Sanvad.'
+          : 'Notifications are blocked in browser site settings. Open App Guide for help.'
+      );
       return;
     }
     const next = !getPushAlertsEnabled();
@@ -2234,12 +2575,19 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-[#F7F8FA] dark:bg-[#0B0F17]">
-        <div className="flex flex-col items-center gap-3">
-          <img src="/pwa-192x192.png" alt="Sanvad" className="w-14 h-14 rounded-2xl object-cover shadow-sm" />
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
-            Loading Sanvad...
-          </p>
+      <div className="min-h-dvh flex items-center justify-center bg-[#F8F7F4] dark:bg-[#101514]">
+        <div className="flex flex-col items-center gap-3.5 text-center px-6">
+          <div className="w-16 h-16 rounded-2xl p-1 bg-white dark:bg-[#161D1B] border border-[#E4E6E1] dark:border-[#24302C] shadow-sm">
+            <img src="/pwa-192x192.png" alt="Sanvad" className="w-full h-full rounded-xl object-cover" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-base font-bold text-[#1F2925] dark:text-[#EAF1ED]">
+              Sanvad
+            </p>
+            <p className="text-xs font-medium text-[#5C6B65] dark:text-[#98ABA3]">
+              Preparing your peaceful space…
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -2290,28 +2638,40 @@ export default function App() {
     : false;
 
   return (
-    <div className="h-dvh w-full flex bg-[#F7F8FA] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 overflow-hidden">
+    <div className="h-dvh w-full flex bg-[#F8F7F4] dark:bg-[#101514] text-[#1F2925] dark:text-[#EAF1ED] overflow-hidden">
       {/* LEFT SIDEBAR: Chat List & Friends */}
       <aside
         className={`${
           activeChat ? 'hidden md:flex' : 'flex'
-        } w-full md:w-[350px] lg:w-[390px] shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800`}
+        } w-full md:w-[350px] lg:w-[390px] shrink-0 flex-col bg-[#FFFFFF] dark:bg-[#161D1B] border-r border-[#E4E6E1] dark:border-[#24302C]`}
       >
         {/* Sidebar Header */}
-        <header className="h-14 px-4 sanvad-glass border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+        <header className="h-14 px-4 sanvad-glass border-b border-[#E4E6E1] dark:border-[#24302C] flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowProfileModal(true)}
-            className="flex items-center gap-2.5 min-w-0 rounded-2xl py-1 pr-2.5 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0 rounded-2xl py-1 pr-2.5 hover:bg-[#F3F4EF] dark:hover:bg-[#1D2723] transition-colors cursor-pointer"
             title="Edit profile & photo"
           >
-            <div className="p-0.5 rounded-full bg-gradient-to-tr from-teal-500/40 via-emerald-500/30 to-sky-500/40">
+            <div className="p-0.5 rounded-full bg-gradient-to-tr from-[#2E5A4C]/35 via-[#4B7F6E]/25 to-[#7FBFA8]/35">
               <Avatar
                 src={currentUser.photoUrl}
                 name={currentUser.displayName}
                 size="sm"
                 isOnline
                 showPresence
+                onClick={
+                  currentUser.photoUrl
+                    ? (e) => {
+                        e.stopPropagation();
+                        setLightboxImage({
+                          url: currentUser.photoUrl,
+                          caption: currentUser.displayName,
+                          viewOnce: false,
+                        });
+                      }
+                    : undefined
+                }
               />
             </div>
             <div className="min-w-0 text-left">
@@ -2351,8 +2711,8 @@ export default function App() {
               type="button"
               onClick={() => setShowTutorialModal(true)}
               className="min-w-[36px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              title="App Guide & Mobile Install Tutorial"
-              aria-label="App Guide & Mobile Install Tutorial"
+              title="App Guide"
+              aria-label="App Guide"
             >
               <BookOpen className="w-4 h-4" />
             </button>
@@ -2428,8 +2788,8 @@ export default function App() {
         {/* Search & Filter */}
         {mobileTab === 'chats' && (
           <div className="px-3.5 pt-2.5 pb-2 space-y-2.5 shrink-0">
-            <div className="flex items-center rounded-2xl bg-slate-100/90 dark:bg-slate-800/85 border border-slate-200/70 dark:border-slate-700/70 focus-within:border-teal-500/60 focus-within:ring-2 focus-within:ring-teal-500/15 px-3 transition-all">
-              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+            <div className="flex items-center rounded-2xl bg-[#F3F4EF] dark:bg-[#1C2421] border border-[#E4E6E1] dark:border-[#273530] focus-within:border-[#2E5A4C]/60 focus-within:ring-2 focus-within:ring-[#2E5A4C]/15 px-3 transition-all">
+              <Search className="w-4 h-4 text-[#6B7A74] dark:text-[#90A39B] shrink-0" />
               <input
                 type="text"
                 value={searchQuery}
@@ -2450,7 +2810,7 @@ export default function App() {
                 <div className="relative w-12 h-12 rounded-full sanvad-accent-bg flex items-center justify-center font-bold text-lg group-hover:brightness-105">
                   +
                 </div>
-                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate max-w-[56px]">
+                <span className="text-[11px] font-medium text-[#5C6B65] dark:text-[#9CB0A8] truncate max-w-[56px]">
                   My Status
                 </span>
               </button>
@@ -2468,14 +2828,14 @@ export default function App() {
                       className={`relative p-[2px] rounded-full ${
                         hasViewed
                           ? 'bg-slate-300 dark:bg-slate-700'
-                          : 'bg-gradient-to-tr from-amber-500 via-rose-500 to-teal-500'
+                          : 'bg-gradient-to-tr from-[#2E5A4C] via-[#4D8674] to-[#87C3AE]'
                       }`}
                     >
-                      <div className="p-[2px] rounded-full bg-white dark:bg-slate-900">
+                      <div className="p-[2px] rounded-full bg-white dark:bg-[#161D1B]">
                         <Avatar src={s.photoUrl} name={s.displayName} size="md" />
                       </div>
                     </div>
-                    <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200 truncate max-w-[56px]">
+                    <span className="text-[11px] font-medium text-[#37453F] dark:text-[#D5E1DC] truncate max-w-[56px]">
                       {s.uid === currentUser.uid ? 'You' : s.displayName}
                     </span>
                   </button>
@@ -2483,7 +2843,7 @@ export default function App() {
               })}
             </div>
 
-            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#F3F4EF] dark:bg-[#1C2421]">
               {(['all', 'unread', 'direct', 'group', 'archived'] as const).map((f) => (
                 <button
                   key={f}
@@ -2491,8 +2851,8 @@ export default function App() {
                   onClick={() => setChatFilter(f)}
                   className={`min-h-[34px] px-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     chatFilter === f
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      ? 'bg-white dark:bg-[#24322D] text-[#1F2925] dark:text-[#EAF1ED] shadow-xs'
+                      : 'text-[#5C6B65] dark:text-[#96AAA2] hover:text-[#1F2925] dark:hover:text-[#EAF1ED]'
                   }`}
                 >
                   {f === 'all'
@@ -2568,7 +2928,7 @@ export default function App() {
         )}
 
         {/* Scrollable List (Chats, Feed, Status, Secrets or People) */}
-        <div className="flex-1 overflow-y-auto chat-scroll pb-16 md:pb-3">
+        <div className="flex-1 overflow-y-auto chat-scroll pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-3">
           {mobileTab === 'feed' ? (
             <FriendsFeedPanel
               currentUser={currentUser}
@@ -2711,6 +3071,18 @@ export default function App() {
                           name={person.displayName}
                           isOnline={online}
                           showPresence
+                          onClick={
+                            person.photoUrl
+                              ? (e) => {
+                                  e.stopPropagation();
+                                  setLightboxImage({
+                                    url: person.photoUrl,
+                                    caption: person.displayName,
+                                    viewOnce: false,
+                                  });
+                                }
+                              : undefined
+                          }
                         />
                         <div className="min-w-0">
                           <p className="text-sm font-semibold truncate">{person.displayName}</p>
@@ -2731,40 +3103,60 @@ export default function App() {
             <div className="px-6 py-14 text-center space-y-3">
               {chatFilter === 'archived' ? (
                 <>
-                  <Archive className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600" />
-                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[#EAF2EE] dark:bg-[#1C2C26] text-[#2E5A4C] dark:text-[#7FBFA8] flex items-center justify-center">
+                    <Archive className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-semibold text-[#1F2925] dark:text-[#EAF1ED]">
                     No archived chats
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Chats you archive will stay tucked away here until you unarchive them.
+                  <p className="text-xs text-[#5C6B65] dark:text-[#96AAA2] max-w-xs mx-auto leading-relaxed">
+                    Chats you archive or conversations inactive for 30 days are kept neatly tucked away here.
                   </p>
                 </>
               ) : chatFilter === 'unread' ? (
                 <>
-                  <MessageSquare className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600" />
-                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[#EAF2EE] dark:bg-[#1C2C26] text-[#2E5A4C] dark:text-[#7FBFA8] flex items-center justify-center">
+                    <MessageSquare className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-semibold text-[#1F2925] dark:text-[#EAF1ED]">
                     All caught up!
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-[#5C6B65] dark:text-[#96AAA2]">
                     You have no unread messages across your active chats.
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => setChatFilter('all')}
+                    className="min-h-[36px] px-4 rounded-xl border border-[#E4E6E1] dark:border-[#273530] text-xs font-semibold text-[#2E5A4C] dark:text-[#7FBFA8] hover:bg-[#F3F4EF] dark:hover:bg-[#1C2421] cursor-pointer"
+                  >
+                    View all chats
+                  </button>
                 </>
               ) : (
                 <>
-                  <MessageSquare className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600" />
-                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[#EAF2EE] dark:bg-[#1C2C26] text-[#2E5A4C] dark:text-[#7FBFA8] flex items-center justify-center">
+                    <MessageSquare className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-semibold text-[#1F2925] dark:text-[#EAF1ED]">
                     No conversations yet
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-[#5C6B65] dark:text-[#96AAA2]">
                     Start a personal chat or create a group with your friends.
                   </p>
                   <div className="pt-2 flex flex-wrap justify-center gap-2">
                     <button
                       type="button"
                       onClick={() => setShowNewChat({ open: true, tab: 'direct' })}
-                      className="min-h-[40px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+                      className="min-h-[40px] px-4 rounded-xl sanvad-accent-bg text-xs font-semibold cursor-pointer"
                     >
                       New Chat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewChat({ open: true, tab: 'group' })}
+                      className="min-h-[40px] px-4 rounded-xl border border-[#E4E6E1] dark:border-[#273530] text-xs font-semibold text-[#1F2925] dark:text-[#EAF1ED] hover:bg-[#F3F4EF] dark:hover:bg-[#1C2421] cursor-pointer"
+                    >
+                      Create Group
                     </button>
                   </div>
                 </>
@@ -2782,13 +3174,17 @@ export default function App() {
                 const unread = unreadCounts[chat.id] || 0;
                 const timeStr = formatChatListTime(chat.lastMessageAt || chat.createdAt);
                 const iSentLast = chat.lastMessageSenderId === currentUser.uid;
+                const cleanPreview = sanitizeChatPreviewText(
+                  chat.lastMessageText,
+                  chat.lastMessageType
+                );
                 return (
                   <div
                     key={chat.id}
                     className={`group relative flex items-center rounded-2xl transition-all ${
                       isSelected
-                        ? 'bg-gradient-to-r from-teal-50/95 via-teal-50/70 to-sky-50/60 dark:from-teal-950/55 dark:via-teal-950/35 dark:to-sky-950/25 ring-1 ring-teal-500/30 dark:ring-teal-400/25 shadow-xs'
-                        : 'hover:bg-slate-100/80 dark:hover:bg-slate-800/60'
+                        ? 'bg-[#EAF2EE] dark:bg-[#1C2C26] ring-1 ring-[#2E5A4C]/25 dark:ring-[#7FBFA8]/25 shadow-xs'
+                        : 'hover:bg-[#F3F4EF] dark:hover:bg-[#1C2522]'
                     }`}
                   >
                     <button
@@ -2802,23 +3198,35 @@ export default function App() {
                         isGroup={meta.isGroup}
                         isOnline={meta.isOnline}
                         showPresence={!meta.isGroup}
+                        onClick={
+                          meta.photoUrl
+                            ? (e) => {
+                                e.stopPropagation();
+                                setLightboxImage({
+                                  url: meta.photoUrl,
+                                  caption: meta.title,
+                                  viewOnce: false,
+                                });
+                              }
+                            : undefined
+                        }
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-sm font-semibold truncate flex items-center gap-1.5">
                             {isPinned && !isArchived && (
-                              <Pin className="w-3 h-3 text-teal-700 dark:text-teal-400 shrink-0" />
+                              <Pin className="w-3 h-3 sanvad-accent-text shrink-0" />
                             )}
                             {meta.isBot && (
                               <Bot
-                                className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0"
+                                className="w-3.5 h-3.5 sanvad-accent-text shrink-0"
                                 aria-label="AI Assistant"
                               />
                             )}
                             <span className="truncate">{meta.title}</span>
                             {isMuted && (
                               <BellOff
-                                className="w-3 h-3 text-slate-400 shrink-0"
+                                className="w-3 h-3 text-[#7A8A83] shrink-0"
                                 aria-label="Muted"
                               />
                             )}
@@ -2826,8 +3234,8 @@ export default function App() {
                           <span
                             className={`text-[11px] tabular-nums shrink-0 group-hover:hidden ${
                               unread > 0
-                                ? 'text-teal-700 dark:text-teal-400 font-semibold'
-                                : 'text-slate-400'
+                                ? 'sanvad-accent-text font-semibold'
+                                : 'text-[#7A8A83]'
                             }`}
                           >
                             {timeStr}
@@ -2835,7 +3243,7 @@ export default function App() {
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-2">
                           {aiThinkingChats[chat.id] ? (
-                            <p className="text-xs font-medium text-teal-700 dark:text-teal-400 truncate animate-pulse">
+                            <p className="text-xs font-medium sanvad-accent-text truncate animate-pulse">
                               AI is thinking...
                             </p>
                           ) : savedDraft ? (
@@ -2843,26 +3251,26 @@ export default function App() {
                               <span className="font-semibold text-rose-600 dark:text-rose-400">
                                 Draft:{' '}
                               </span>
-                              <span className="text-slate-600 dark:text-slate-300">{savedDraft}</span>
+                              <span className="text-[#4B5A54] dark:text-[#BFD0C9]">{savedDraft}</span>
                             </p>
                           ) : (
                             <p
                               className={`text-xs truncate flex items-center gap-1 ${
                                 unread > 0
-                                  ? 'font-semibold text-slate-800 dark:text-slate-100'
-                                  : 'text-slate-500 dark:text-slate-400'
+                                  ? 'font-semibold text-[#1F2925] dark:text-[#EAF1ED]'
+                                  : 'text-[#5C6B65] dark:text-[#96AAA2]'
                               }`}
                             >
                               {chat.lastMessageType === 'audio' && (
-                                <Mic className="w-3 h-3 text-teal-700 dark:text-teal-400 shrink-0" />
+                                <Mic className="w-3 h-3 sanvad-accent-text shrink-0" />
                               )}
                               {chat.lastMessageType === 'file' && (
-                                <FileText className="w-3 h-3 text-teal-700 dark:text-teal-400 shrink-0" />
+                                <FileText className="w-3 h-3 sanvad-accent-text shrink-0" />
                               )}
                               <span className="truncate">
                                 {iSentLast && chat.lastMessageType !== 'none'
-                                  ? `You: ${chat.lastMessageText}`
-                                  : chat.lastMessageText ||
+                                  ? `You: ${cleanPreview || 'Message'}`
+                                  : cleanPreview ||
                                     (chat.type === 'group' ? 'Tap to start chatting' : meta.subtitle)}
                               </span>
                             </p>
@@ -2881,6 +3289,26 @@ export default function App() {
                     </button>
 
                     <div className="hidden group-hover:flex focus-within:flex items-center gap-0.5 pr-2.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleMuteChat(currentUser.uid, mutedChatIds, chat.id);
+                        }}
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                          isMuted
+                            ? 'sanvad-accent-text bg-[#EAF2EE] dark:bg-[#1C2C26]'
+                            : 'text-slate-400 hover:text-[#2E5A4C] dark:hover:text-[#7FBFA8] hover:bg-slate-200/70 dark:hover:bg-slate-700'
+                        }`}
+                        title={isMuted ? 'Unmute notifications' : 'Mute notifications'}
+                        aria-label={isMuted ? 'Unmute notifications' : 'Mute notifications'}
+                      >
+                        {isMuted ? (
+                          <Bell className="w-3.5 h-3.5" />
+                        ) : (
+                          <BellOff className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                       {!isArchived && (
                         <button
                           type="button"
@@ -2890,8 +3318,8 @@ export default function App() {
                           }}
                           className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                             isPinned
-                              ? 'text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/60'
-                              : 'text-slate-400 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+                              ? 'sanvad-accent-text bg-[#EAF2EE] dark:bg-[#1C2C26]'
+                              : 'text-slate-400 hover:text-[#2E5A4C] dark:hover:text-[#7FBFA8] hover:bg-slate-200/70 dark:hover:bg-slate-700'
                           }`}
                           title={isPinned ? 'Unpin chat' : 'Pin chat'}
                           aria-label={isPinned ? 'Unpin chat' : 'Pin chat'}
@@ -2903,6 +3331,9 @@ export default function App() {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (isArchived) {
+                            markChatAutoArchiveExempt(currentUser.uid, chat.id);
+                          }
                           void toggleArchiveChat(
                             currentUser.uid,
                             archivedChatIds,
@@ -2952,31 +3383,31 @@ export default function App() {
         </div>
 
         {/* Desktop Sidebar Footer: App Users & PWA Install */}
-        <div className="hidden md:flex items-center justify-between gap-2 px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 shrink-0">
-          <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 min-w-0">
-            <Users className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+        <div className="hidden md:flex items-center justify-between gap-2 px-4 py-2.5 border-t border-[#E4E6E1] dark:border-[#24302C] shrink-0">
+          <div className="flex items-center gap-1.5 text-xs text-[#5C6B65] dark:text-[#96AAA2] min-w-0">
+            <Users className="w-3.5 h-3.5 sanvad-accent-text shrink-0" />
             <span className="font-semibold tabular-nums">{totalAppUsers}</span>
-            <span className="text-slate-500 dark:text-slate-400 truncate">
+            <span className="truncate">
               users · {onlineFriendsCount} online
             </span>
           </div>
           <PWAInstallButton compact />
         </div>
 
-        {/* Mobile Bottom Tab Bar (natural thumb zone, compact 56px <= 15% cap) */}
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 sanvad-glass border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-5 items-center px-1">
+        {/* Mobile Bottom Tab Bar (natural thumb zone with safe-area support) */}
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 min-h-[58px] pb-[env(safe-area-inset-bottom)] sanvad-glass border-t border-[#E4E6E1] dark:border-[#24302C] grid grid-cols-5 items-center px-1.5">
           <button
             type="button"
             onClick={() => setMobileTab('chats')}
-            className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+            className={`relative h-full min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'chats'
                 ? 'sanvad-accent-text'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-[#6B7A74] dark:text-[#8FA39B]'
             }`}
           >
             <div
               className={`relative px-3 py-0.5 rounded-full transition-colors ${
-                mobileTab === 'chats' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+                mobileTab === 'chats' ? 'bg-[#2E5A4C]/12 dark:bg-[#7FBFA8]/16' : ''
               }`}
             >
               <MessageSquare className="w-[18px] h-[18px]" />
@@ -2991,15 +3422,15 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileTab('feed')}
-            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+            className={`h-full min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'feed'
                 ? 'sanvad-accent-text'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-[#6B7A74] dark:text-[#8FA39B]'
             }`}
           >
             <div
               className={`px-3 py-0.5 rounded-full transition-colors ${
-                mobileTab === 'feed' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+                mobileTab === 'feed' ? 'bg-[#2E5A4C]/12 dark:bg-[#7FBFA8]/16' : ''
               }`}
             >
               <Camera className="w-[18px] h-[18px]" />
@@ -3009,15 +3440,15 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileTab('status')}
-            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+            className={`h-full min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'status'
                 ? 'sanvad-accent-text'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-[#6B7A74] dark:text-[#8FA39B]'
             }`}
           >
             <div
               className={`px-3 py-0.5 rounded-full transition-colors ${
-                mobileTab === 'status' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+                mobileTab === 'status' ? 'bg-[#2E5A4C]/12 dark:bg-[#7FBFA8]/16' : ''
               }`}
             >
               <Sparkles className="w-[18px] h-[18px]" />
@@ -3027,15 +3458,15 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileTab('secrets')}
-            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+            className={`h-full min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'secrets'
                 ? 'sanvad-accent-text'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-[#6B7A74] dark:text-[#8FA39B]'
             }`}
           >
             <div
               className={`px-3 py-0.5 rounded-full transition-colors ${
-                mobileTab === 'secrets' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+                mobileTab === 'secrets' ? 'bg-[#2E5A4C]/12 dark:bg-[#7FBFA8]/16' : ''
               }`}
             >
               <EyeOff className="w-[18px] h-[18px]" />
@@ -3045,15 +3476,15 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileTab('people')}
-            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+            className={`h-full min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
               mobileTab === 'people'
                 ? 'sanvad-accent-text'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-[#6B7A74] dark:text-[#8FA39B]'
             }`}
           >
             <div
               className={`px-3 py-0.5 rounded-full transition-colors ${
-                mobileTab === 'people' ? 'bg-teal-500/12 dark:bg-teal-400/15' : ''
+                mobileTab === 'people' ? 'bg-[#2E5A4C]/12 dark:bg-[#7FBFA8]/16' : ''
               }`}
             >
               <Users className="w-[18px] h-[18px]" />
@@ -3067,7 +3498,7 @@ export default function App() {
       <main
         className={`${
           activeChat ? 'flex' : 'hidden md:flex'
-        } flex-1 flex-col min-w-0 bg-[#F7F8FA] dark:bg-[#0B0F17]`}
+        } flex-1 flex-col min-w-0 bg-[#F8F7F4] dark:bg-[#101514]`}
       >
         {bannerError && (
           <div
@@ -3092,25 +3523,25 @@ export default function App() {
             <div className="relative max-w-md w-full">
               <div
                 aria-hidden="true"
-                className="absolute -inset-4 rounded-[36px] bg-gradient-to-tr from-teal-500/15 via-emerald-400/10 to-sky-500/15 blur-2xl pointer-events-none"
+                className="absolute -inset-4 rounded-[36px] bg-gradient-to-tr from-[#3B6E68]/10 via-[#5D8FA0]/8 to-[#84C4BC]/10 blur-2xl pointer-events-none"
               />
-              <div className="relative rounded-[28px] bg-white/94 dark:bg-slate-900/94 backdrop-blur-md border border-slate-200/85 dark:border-slate-700/80 shadow-xl shadow-slate-900/5 dark:shadow-black/30 overflow-hidden">
+              <div className="relative rounded-[28px] bg-[#FFFFFF]/95 dark:bg-[#161D1B]/95 backdrop-blur-md border border-[#E4E6E1] dark:border-[#24302C] shadow-xl shadow-slate-900/5 dark:shadow-black/30 overflow-hidden">
                 <div className="h-1.5 w-full sanvad-top-ribbon" />
                 <div className="p-7 sm:p-8 space-y-5">
-                  <div className="w-16 h-16 mx-auto rounded-2xl p-0.5 bg-gradient-to-br from-teal-500 via-emerald-500 to-sky-500 shadow-md">
-                    <div className="w-full h-full rounded-[14px] bg-white dark:bg-slate-900 flex items-center justify-center p-1">
+                  <div className="w-16 h-16 mx-auto rounded-2xl p-0.5 bg-gradient-to-br from-[#2E5A4C] via-[#3F7665] to-[#568E7C] shadow-md">
+                    <div className="w-full h-full rounded-[14px] bg-[#FFFFFF] dark:bg-[#161D1B] flex items-center justify-center p-1">
                       <img src="/pwa-192x192.png" alt="Sanvad" className="w-full h-full rounded-xl object-cover" />
                     </div>
                   </div>
                   <div className="space-y-2">
-                    <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white [text-wrap:balance]">
+                    <h1 className="font-display text-2xl font-semibold text-[#1F2925] dark:text-[#EAF1ED] [text-wrap:balance]">
                       Welcome to Sanvad, {currentUser.displayName}
                     </h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+                    <p className="text-sm text-[#5C6B65] dark:text-[#96AAA2] leading-relaxed">
                       Message friends, start Google Meet calls, share photos,
                       customize wallpapers, and vote on live polls.
                     </p>
-                    <p className="pt-1 text-xs font-medium text-teal-700 dark:text-teal-300 tabular-nums inline-flex items-center justify-center gap-1.5">
+                    <p className="pt-1 text-xs font-medium sanvad-accent-text tabular-nums inline-flex items-center justify-center gap-1.5">
                       <Users className="w-3.5 h-3.5" />
                       <span>
                         {totalAppUsers} {totalAppUsers === 1 ? 'user' : 'users'} on Sanvad ·{' '}
@@ -3155,7 +3586,7 @@ export default function App() {
                       className="min-h-[42px] px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <BookOpen className="w-4 h-4 sanvad-accent-text" />
-                      <span>App Guide &amp; Install</span>
+                      <span>App Guide</span>
                     </button>
                     <PWAInstallButton />
                   </div>
@@ -3166,7 +3597,7 @@ export default function App() {
         ) : (
           <>
             {/* Chat Top Bar (56px) */}
-            <header className="h-14 px-3 sm:px-5 sanvad-glass border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+            <header className="h-14 px-3 sm:px-5 sanvad-glass border-b border-[#E4E6E1] dark:border-[#24302C] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
@@ -3189,6 +3620,18 @@ export default function App() {
                     isGroup={activeMeta.isGroup}
                     isOnline={activeMeta.isOnline}
                     showPresence={!activeMeta.isGroup}
+                    onClick={
+                      activeMeta.photoUrl
+                        ? (e) => {
+                            e.stopPropagation();
+                            setLightboxImage({
+                              url: activeMeta.photoUrl,
+                              caption: activeMeta.title,
+                              viewOnce: false,
+                            });
+                          }
+                        : undefined
+                    }
                   />
                   <div className="min-w-0">
                     <h2 className="font-display text-sm sm:text-base font-bold truncate leading-tight flex items-center gap-1.5">
@@ -3491,6 +3934,24 @@ export default function App() {
                         role="menuitem"
                         onClick={() => {
                           setShowHeaderMenu(false);
+                          void toggleMuteChat(currentUser.uid, mutedChatIds, activeChat.id);
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        {isActiveChatMuted ? (
+                          <Bell className="w-4 h-4 sanvad-accent-text shrink-0" />
+                        ) : (
+                          <BellOff className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                        )}
+                        <span className="flex-1">
+                          {isActiveChatMuted ? 'Unmute Notifications' : 'Mute Notifications'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowHeaderMenu(false);
                           setShowWallpaperModal(true);
                         }}
                         className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
@@ -3580,7 +4041,7 @@ export default function App() {
             )}
 
             {activeChat.pinnedMessageId && (
-              <div className="px-3 sm:px-5 py-2 bg-teal-50/90 dark:bg-teal-950/40 border-b border-teal-200/70 dark:border-teal-800/50 flex items-center justify-between gap-2 shrink-0">
+              <div className="px-3 sm:px-5 py-2 bg-[#EAF2EE]/90 dark:bg-[#172520]/85 border-b border-[#D2E2DA] dark:border-[#243931] flex items-center justify-between gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -3590,15 +4051,15 @@ export default function App() {
                   }}
                   className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
                 >
-                  <span className="w-7 h-7 rounded-lg bg-teal-600/15 dark:bg-teal-400/15 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#2E5A4C]/12 dark:bg-[#7FBFA8]/15 sanvad-accent-text flex items-center justify-center shrink-0">
                     <Pin className="w-3.5 h-3.5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-bold text-teal-800 dark:text-teal-300 truncate">
+                    <p className="text-[11px] font-bold sanvad-accent-text truncate">
                       Pinned · {activeChat.pinnedMessageSender || 'Message'}
                     </p>
-                    <p className="text-xs text-slate-700 dark:text-slate-200 truncate">
-                      {activeChat.pinnedMessagePreview || 'Pinned message'}
+                    <p className="text-xs text-[#1F2925] dark:text-[#EAF1ED] truncate">
+                      {sanitizeChatPreviewText(activeChat.pinnedMessagePreview) || 'Pinned message'}
                     </p>
                   </div>
                 </button>
@@ -3606,7 +4067,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => void unpinMessageInChat(activeChat.id)}
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-teal-100/70 dark:hover:bg-teal-900/50 cursor-pointer shrink-0"
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-[#DCEAE4]/70 dark:hover:bg-[#233931] cursor-pointer shrink-0"
                     title="Unpin message"
                     aria-label="Unpin message"
                   >
@@ -3651,12 +4112,12 @@ export default function App() {
                 </div>
               )}
               {visibleMessages.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center py-12 space-y-2 text-slate-500 dark:text-slate-400">
-                  <div className="rounded-2xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-xs border border-slate-200/80 dark:border-slate-800 px-6 py-5 shadow-xs space-y-1.5">
-                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                <div className="h-full flex flex-col items-center justify-center text-center py-12 space-y-2 text-[#5C6B65] dark:text-[#96AAA2]">
+                  <div className="rounded-2xl bg-[#FFFFFF]/90 dark:bg-[#161D1B]/90 backdrop-blur-xs border border-[#E4E6E1] dark:border-[#24302C] px-6 py-5 shadow-xs space-y-1.5">
+                    <p className="text-sm font-semibold text-[#1F2925] dark:text-[#EAF1ED]">
                       No messages yet
                     </p>
-                    <p className="text-xs max-w-xs">
+                    <p className="text-xs max-w-xs leading-relaxed">
                       Say hello, @mention a friend, share a photo, attach a file, or create a poll!
                     </p>
                   </div>
@@ -3673,11 +4134,11 @@ export default function App() {
                     <React.Fragment key={msg.id}>
                       {showDayDivider && (
                         <div className="py-2.5 flex items-center gap-3">
-                          <span className="flex-1 h-px bg-slate-200/80 dark:bg-slate-800" />
-                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          <span className="flex-1 h-px bg-[#E4E6E1] dark:bg-[#24302C]" />
+                          <span className="text-[11px] font-medium text-[#5C6B65] dark:text-[#96AAA2] bg-[#FFFFFF]/80 dark:bg-[#161D1B]/80 px-3 py-0.5 rounded-full border border-[#E4E6E1]/70 dark:border-[#24302C]">
                             {currDay}
                           </span>
-                          <span className="flex-1 h-px bg-slate-200/80 dark:bg-slate-800" />
+                          <span className="flex-1 h-px bg-[#E4E6E1] dark:bg-[#24302C]" />
                         </div>
                       )}
                       <MessageBubble
@@ -3752,6 +4213,8 @@ export default function App() {
                           await editOwnMessage(activeChat.id, id, type, newText, mentioned);
                         }}
                         onDelete={(id) => void deleteOwnMessage(activeChat.id, id)}
+                        onRetry={(id) => void retryOutboxMessage(activeChat.id, id)}
+                        onDiscardFailed={(id) => discardFailedOutboxMessage(activeChat.id, id)}
                       />
                     </React.Fragment>
                   );
@@ -3843,10 +4306,16 @@ export default function App() {
               </div>
             )}
 
+            {!isOnline && (
+              <div className="px-4 py-1.5 bg-amber-50/95 dark:bg-amber-950/50 border-t border-amber-200/80 dark:border-amber-800/50 text-[11px] font-medium text-amber-800 dark:text-amber-300 text-center shrink-0">
+                Offline · Messages sent now will wait in Pending state and can auto-retry when back online
+              </div>
+            )}
+
             {/* Bottom Composer (Thumb Zone) */}
             {isActiveChatBlocked && activeOtherUid ? (
-              <div className="px-4 py-3 bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 flex items-center gap-2 min-w-0">
+              <div className="px-4 py-3 bg-[#F3F4EF] dark:bg-[#161D1B] border-t border-[#E4E6E1] dark:border-[#24302C] flex items-center justify-between gap-3 shrink-0">
+                <p className="text-xs sm:text-sm text-[#5C6B65] dark:text-[#96AAA2] flex items-center gap-2 min-w-0">
                   <Ban className="w-4 h-4 text-rose-500 shrink-0" />
                   <span className="truncate">
                     You blocked {activeMeta.title}. Unblock to send messages.
@@ -3855,7 +4324,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void toggleBlockUser(currentUser.uid, blockedUids, activeOtherUid)}
-                  className="min-h-[38px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  className="min-h-[38px] px-4 rounded-xl sanvad-accent-bg text-xs font-semibold shrink-0 cursor-pointer"
                 >
                   Unblock
                 </button>
@@ -3863,7 +4332,7 @@ export default function App() {
             ) : (
               <form
                 onSubmit={(e) => void handleSendText(e)}
-                className="relative px-3 sm:px-5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sanvad-glass border-t border-slate-200/80 dark:border-slate-800/80 flex items-end gap-1.5 sm:gap-2 shrink-0"
+                className="relative px-3 sm:px-5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sanvad-glass border-t border-[#E4E6E1] dark:border-[#24302C] flex items-end gap-1.5 sm:gap-2 shrink-0"
               >
                 {!isRecordingVoice && (
                   <>
@@ -3880,7 +4349,7 @@ export default function App() {
                           onClick={() => setShowEmojiPicker(false)}
                           aria-hidden="true"
                         />
-                        <div className="absolute bottom-full left-3 sm:left-5 mb-2 p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl grid grid-cols-8 gap-1 z-30">
+                        <div className="absolute bottom-full left-3 sm:left-5 mb-2 p-2.5 rounded-2xl bg-white dark:bg-[#161D1B] border border-[#E4E6E1] dark:border-[#24302C] shadow-xl grid grid-cols-8 gap-1 z-30">
                           {COMPOSER_EMOJIS.map((emoji) => (
                             <button
                               key={emoji}
@@ -3923,8 +4392,8 @@ export default function App() {
                       }}
                       className={`min-w-[40px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
                         showEmojiPicker
-                          ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          ? 'bg-[#EAF2EE] dark:bg-[#1C2C26] sanvad-accent-text'
+                          : 'text-[#5C6B65] dark:text-[#96AAA2] hover:bg-[#F3F4EF] dark:hover:bg-[#1D2723]'
                       }`}
                       title="Emoji"
                       aria-label="Toggle emoji picker"
@@ -3942,7 +4411,7 @@ export default function App() {
                         <div
                           role="menu"
                           aria-label="Chat attachments and tools"
-                          className="absolute bottom-full left-3 sm:left-5 mb-2 p-2 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl grid grid-cols-2 gap-1.5 z-30 min-w-[260px]"
+                          className="absolute bottom-full left-3 sm:left-5 mb-2 p-2 rounded-2xl bg-white dark:bg-[#161D1B] border border-[#E4E6E1] dark:border-[#24302C] shadow-xl grid grid-cols-2 gap-1.5 z-30 min-w-[260px]"
                         >
                           <button
                             type="button"
@@ -3963,7 +4432,7 @@ export default function App() {
                             }}
                             className="min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
                           >
-                            <Camera className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                            <Camera className="w-4 h-4 sanvad-accent-text shrink-0" />
                             <span>Camera</span>
                           </button>
                           <button
@@ -4050,7 +4519,7 @@ export default function App() {
                               }}
                               className="min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
                             >
-                              <AtSign className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                              <AtSign className="w-4 h-4 sanvad-accent-text shrink-0" />
                               <span>Mention (@)</span>
                             </button>
                           )}
@@ -4067,8 +4536,8 @@ export default function App() {
                       }}
                       className={`min-w-[40px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
                         showMobileExtras
-                          ? 'bg-teal-50 dark:bg-teal-950/50 sanvad-accent-text'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          ? 'bg-[#EAF2EE] dark:bg-[#1C2C26] sanvad-accent-text'
+                          : 'text-[#5C6B65] dark:text-[#96AAA2] hover:bg-[#F3F4EF] dark:hover:bg-[#1D2723]'
                       }`}
                       title="All tools (Photo, Camera, File, Games, Poll, Meet)"
                       aria-label="Open composer tools"
@@ -4131,7 +4600,7 @@ export default function App() {
                           ? 'Ask BaatCheet AI anything (English, Hindi, Hinglish)...'
                           : 'Type a message or @mention...'
                       }
-                      className="flex-1 min-h-[44px] max-h-32 px-4 py-2.5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/95 dark:bg-slate-800/90 text-sm resize-none focus:outline-none focus:border-teal-500/60 focus:ring-2 focus:ring-teal-500/20 transition-all"
+                      className="flex-1 min-h-[44px] max-h-32 px-4 py-2.5 rounded-2xl border border-[#E4E6E1] dark:border-[#273530] bg-[#FFFFFF] dark:bg-[#19221F] text-sm resize-none focus:outline-none focus:border-[#2E5A4C]/60 focus:ring-2 focus:ring-[#2E5A4C]/15 transition-all"
                     />
                   </>
                 )}
@@ -4142,21 +4611,48 @@ export default function App() {
                     onRecordingChange={setIsRecordingVoice}
                     onError={(msg) => setBannerError(msg)}
                     onSendVoice={async (audioData, durationSec) => {
+                      const targetChat = activeChat;
                       const replySnapshot = replyingTo
                         ? buildMessageReply(
                             replyingTo,
-                            publicUsers[replyingTo.senderId]?.displayName || replyingTo.senderName
+                            resolvedPublicUsers[replyingTo.senderId]?.displayName ||
+                              replyingTo.senderName
                           )
                         : null;
-                      await sendVoiceMessage(
-                        activeChat,
-                        currentUser,
+                      const clientMessageId = generateRandomId('msg', 16);
+                      const optimisticMessage: ChatMessage = {
+                        id: clientMessageId,
+                        chatId: targetChat.id,
+                        senderId: currentUser.uid,
+                        senderName: currentUser.displayName,
+                        type: 'audio',
+                        text: `Voice message (${formatAudioDuration(durationSec)})`,
+                        imageData: '',
                         audioData,
-                        durationSec,
-                        replySnapshot
-                      );
-                      playSendMessageSound();
+                        audioDuration: durationSec,
+                        pollId: '',
+                        mentions: [],
+                        reactions: {},
+                        ...(replySnapshot ? { replyTo: replySnapshot } : {}),
+                        visibleToUids: targetChat.memberUids,
+                        deliveredTo: [currentUser.uid],
+                        readBy: [currentUser.uid],
+                        createdAt: Timestamp.now(),
+                        updatedAt: Timestamp.now(),
+                        pending: true,
+                        localStatus: 'pending',
+                      };
                       setReplyingTo(null);
+                      await sendWithOutbox(targetChat.id, optimisticMessage, () =>
+                        sendVoiceMessage(
+                          targetChat,
+                          currentUser,
+                          audioData,
+                          durationSec,
+                          replySnapshot,
+                          clientMessageId
+                        )
+                      );
                     }}
                   />
                 )}
@@ -4210,29 +4706,60 @@ export default function App() {
           onUpdateImages={setPendingPhotos}
           onClose={() => setPendingPhotos([])}
           onSend={async (images, caption, viewOnce) => {
+            const targetChat = activeChat;
             const mentionedUids = extractMentionedUids(caption, activeMembers);
             const replySnapshot = replyingTo
               ? buildMessageReply(
                   replyingTo,
-                  publicUsers[replyingTo.senderId]?.displayName || replyingTo.senderName
+                  resolvedPublicUsers[replyingTo.senderId]?.displayName || replyingTo.senderName
                 )
               : null;
-            for (let i = 0; i < images.length; i++) {
-              await sendPhotoMessage(
-                activeChat,
-                currentUser,
-                images[i],
-                i === 0 ? caption : '',
-                i === 0 ? mentionedUids : [],
-                i === 0 ? replySnapshot : null,
-                viewOnce
-              );
-            }
-            playSendMessageSound();
             setReplyingTo(null);
-            if (isBaatCheetAIChat(activeChat) && !viewOnce && images[0]) {
+            let firstSent = false;
+            for (let i = 0; i < images.length; i++) {
+              const clientMessageId = generateRandomId('msg', 16);
+              const imgData = images[i];
+              const msgCaption = i === 0 ? caption : '';
+              const msgMentions = i === 0 ? mentionedUids : [];
+              const msgReply = i === 0 ? replySnapshot : null;
+              const optimisticMessage: ChatMessage = {
+                id: clientMessageId,
+                chatId: targetChat.id,
+                senderId: currentUser.uid,
+                senderName: currentUser.displayName,
+                type: 'image',
+                text: msgCaption,
+                imageData: imgData,
+                ...(viewOnce ? { viewOnce: true, viewedBy: [] } : {}),
+                pollId: '',
+                mentions: msgMentions,
+                reactions: {},
+                ...(msgReply ? { replyTo: msgReply } : {}),
+                visibleToUids: targetChat.memberUids,
+                deliveredTo: [currentUser.uid],
+                readBy: [currentUser.uid],
+                createdAt: Timestamp.now(),
+                updatedAt: Timestamp.now(),
+                pending: true,
+                localStatus: 'pending',
+              };
+              const sent = await sendWithOutbox(targetChat.id, optimisticMessage, () =>
+                sendPhotoMessage(
+                  targetChat,
+                  currentUser,
+                  imgData,
+                  msgCaption,
+                  msgMentions,
+                  msgReply,
+                  viewOnce,
+                  clientMessageId
+                )
+              );
+              if (i === 0 && sent) firstSent = true;
+            }
+            if (firstSent && isBaatCheetAIChat(targetChat) && !viewOnce && images[0]) {
               void triggerBotReply(
-                activeChat,
+                targetChat,
                 caption.trim() || 'Please look at this photo and tell me what you see or help with it.',
                 images[0]
               );
@@ -4345,6 +4872,13 @@ export default function App() {
           onToggleTheme={() => setIsDark((d) => !d)}
           onOpenWallpaper={() => setShowWallpaperModal(true)}
           onOpenTutorial={() => setShowTutorialModal(true)}
+          onPreviewPhoto={(url, caption) =>
+            setLightboxImage({
+              url,
+              caption: caption || currentUser.displayName || 'Profile photo',
+              viewOnce: false,
+            })
+          }
           onNotificationStateChange={() => setNotifTick((t) => t + 1)}
           onSignOut={handleSignOut}
           onClose={() => {
@@ -4366,6 +4900,9 @@ export default function App() {
           onTogglePin={() => void togglePinChat(currentUser.uid, pinnedChatIds, activeChat.id)}
           onToggleArchive={() => {
             const wasArchived = archivedChatIds.includes(activeChat.id);
+            if (wasArchived) {
+              markChatAutoArchiveExempt(currentUser.uid, activeChat.id);
+            }
             void toggleArchiveChat(currentUser.uid, archivedChatIds, pinnedChatIds, activeChat.id);
             if (!wasArchived) {
               setShowInfoDrawer(false);

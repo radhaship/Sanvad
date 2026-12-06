@@ -68,12 +68,14 @@ interface PostCommentsSectionProps {
   post: FriendPost;
   currentUser: PrivateUser;
   publicUsers: Record<string, PublicUser>;
+  onOpenPhotoLightbox: (url: string, caption: string) => void;
 }
 
 const PostCommentsSection: React.FC<PostCommentsSectionProps> = ({
   post,
   currentUser,
   publicUsers,
+  onOpenPhotoLightbox,
 }) => {
   const [comments, setComments] = useState<PostComment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -162,7 +164,14 @@ const PostCommentsSection: React.FC<PostCommentsSectionProps> = ({
                 className="flex items-start justify-between gap-2 text-xs"
               >
                 <div className="flex items-start gap-2 min-w-0">
-                  <Avatar src={avatarSrc} name={displayName} size="sm" />
+                  <Avatar
+                    src={avatarSrc}
+                    name={displayName}
+                    size="sm"
+                    onClick={
+                      avatarSrc ? () => onOpenPhotoLightbox(avatarSrc, displayName) : undefined
+                    }
+                  />
                   <div className="min-w-0">
                     <p className="text-slate-800 dark:text-slate-100 leading-snug break-words">
                       <span className="font-semibold mr-1.5">
@@ -813,7 +822,14 @@ export const FriendsFeedPanel: React.FC<FriendsFeedPanelProps> = ({
                 {/* Author Header */}
                 <div className="px-4 py-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Avatar src={authorPhoto} name={authorName} size="sm" />
+                    <Avatar
+                      src={authorPhoto}
+                      name={authorName}
+                      size="sm"
+                      onClick={
+                        authorPhoto ? () => onOpenPhotoLightbox(authorPhoto, authorName) : undefined
+                      }
+                    />
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                         {authorName}
@@ -990,6 +1006,7 @@ export const FriendsFeedPanel: React.FC<FriendsFeedPanelProps> = ({
                     post={post}
                     currentUser={currentUser}
                     publicUsers={publicUsers}
+                    onOpenPhotoLightbox={onOpenPhotoLightbox}
                   />
                 )}
               </article>

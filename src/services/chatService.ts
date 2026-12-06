@@ -27,6 +27,7 @@ import {
   BAATCHEET_AI_WELCOME_MESSAGE,
 } from '../lib/aiBot';
 import { normalizeSafeHttpUrl } from '../lib/compressorLink';
+import { notifyChatMembersViaFcm } from '../lib/notifications';
 import {
   checkModerationSafety,
   formatAudioDuration,
@@ -38,6 +39,7 @@ import {
   isLegacyEncryptedText,
   LIMITS,
   pickAnonymousAlias,
+  sanitizeChatPreviewText,
   sanitizeHandle,
   truncateUtf8,
 } from '../lib/validation';
@@ -707,12 +709,13 @@ export async function sendTextMessage(
   sender: { uid: string; displayName: string },
   rawText: string,
   mentionedUids: string[] = [],
-  replyTo?: MessageReply | null
+  replyTo?: MessageReply | null,
+  clientMessageId?: string
 ): Promise<void> {
   const text = truncateUtf8(rawText.trim(), LIMITS.MESSAGE_TEXT_MAX);
   if (!text) return;
 
-  const messageId = generateRandomId('msg', 16);
+  const messageId = clientMessageId || generateRandomId('msg', 16);
   const batch = writeBatch(db);
 
   batch.set(doc(db, 'chats', chat.id, 'messages', messageId), {
@@ -744,6 +747,17 @@ export async function sendTextMessage(
 
   try {
     await batch.commit();
+    if (!(chat.type === 'direct' && chat.memberUids.includes(BAATCHEET_AI_UID))) {
+      void notifyChatMembersViaFcm({
+        chatId: chat.id,
+        title:
+          chat.type === 'group' && chat.name
+            ? `${sender.displayName.trim() || 'User'} · ${chat.name}`
+            : sender.displayName.trim() || 'User',
+        body: truncateUtf8(text, 160),
+        senderAvatar: auth.currentUser?.photoURL || undefined,
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `chats/${chat.id}/messages/${messageId}`);
   }
@@ -756,13 +770,14 @@ export async function sendPhotoMessage(
   rawCaption: string,
   mentionedUids: string[] = [],
   replyTo?: MessageReply | null,
-  viewOnce = false
+  viewOnce = false,
+  clientMessageId?: string
 ): Promise<void> {
   const caption = truncateUtf8(rawCaption.trim(), LIMITS.MESSAGE_TEXT_MAX);
   const safeImage = imageData.slice(0, LIMITS.IMAGE_MSG_MAX_CHARS);
   if (!safeImage) throw new Error('Image is missing.');
 
-  const messageId = generateRandomId('msg', 16);
+  const messageId = clientMessageId || generateRandomId('msg', 16);
   const batch = writeBatch(db);
 
   batch.set(doc(db, 'chats', chat.id, 'messages', messageId), {
@@ -799,6 +814,21 @@ export async function sendPhotoMessage(
 
   try {
     await batch.commit();
+    if (!(chat.type === 'direct' && chat.memberUids.includes(BAATCHEET_AI_UID))) {
+      void notifyChatMembersViaFcm({
+        chatId: chat.id,
+        title:
+          chat.type === 'group' && chat.name
+            ? `${sender.displayName.trim() || 'User'} · ${chat.name}`
+            : sender.displayName.trim() || 'User',
+        body: viewOnce
+          ? 'Sent a view-once photo'
+          : caption
+          ? `Photo: ${caption.slice(0, 140)}`
+          : 'Sent a photo',
+        senderAvatar: auth.currentUser?.photoURL || undefined,
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `chats/${chat.id}/messages/${messageId}`);
   }
@@ -827,7 +857,8 @@ export async function sendFileMessage(
   rawFileName: string,
   fileSize: number,
   fileMime: string,
-  replyTo?: MessageReply | null
+  replyTo?: MessageReply | null,
+  clientMessageId?: string
 ): Promise<void> {
   const safeData = fileData.slice(0, LIMITS.FILE_MSG_MAX_CHARS);
   const cleanName = truncateUtf8(rawFileName.trim() || 'Document', LIMITS.FILE_NAME_MAX);
@@ -835,7 +866,7 @@ export async function sendFileMessage(
   const safeMime = (fileMime || 'application/octet-stream').slice(0, 100);
   if (safeData.length < 10) throw new Error('File data is invalid.');
 
-  const messageId = generateRandomId('msg', 16);
+  const messageId = clientMessageId || generateRandomId('msg', 16);
   const batch = writeBatch(db);
 
   batch.set(doc(db, 'chats', chat.id, 'messages', messageId), {
@@ -871,6 +902,17 @@ export async function sendFileMessage(
 
   try {
     await batch.commit();
+    if (!(chat.type === 'direct' && chat.memberUids.includes(BAATCHEET_AI_UID))) {
+      void notifyChatMembersViaFcm({
+        chatId: chat.id,
+        title:
+          chat.type === 'group' && chat.name
+            ? `${sender.displayName.trim() || 'User'} · ${chat.name}`
+            : sender.displayName.trim() || 'User',
+        body: `Sent a file: ${cleanName}`.slice(0, 160),
+        senderAvatar: auth.currentUser?.photoURL || undefined,
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `chats/${chat.id}/messages/${messageId}`);
   }
@@ -938,6 +980,17 @@ export async function createPollMessage(
 
   try {
     await batch.commit();
+    if (!(chat.type === 'direct' && chat.memberUids.includes(BAATCHEET_AI_UID))) {
+      void notifyChatMembersViaFcm({
+        chatId: chat.id,
+        title:
+          chat.type === 'group' && chat.name
+            ? `${sender.displayName.trim() || 'User'} · ${chat.name}`
+            : sender.displayName.trim() || 'User',
+        body: `Poll: ${question.slice(0, 140)}`,
+        senderAvatar: auth.currentUser?.photoURL || undefined,
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `chats/${chat.id}/polls/${pollId}`);
   }
@@ -1109,6 +1162,32 @@ export async function toggleArchiveChat(
   }
 }
 
+export async function autoArchiveInactiveChats(
+  uid: string,
+  currentArchived: string[] = [],
+  currentPinned: string[] = [],
+  chatIdsToArchive: string[] = []
+): Promise<string[]> {
+  const existing = new Set(currentArchived);
+  const freshIds = chatIdsToArchive.filter((id) => id && !existing.has(id));
+  if (freshIds.length === 0) return [];
+
+  const nextArchived = Array.from(new Set([...freshIds, ...currentArchived])).slice(0, 50);
+  const archivedSet = new Set(nextArchived);
+  const nextPinned = currentPinned.filter((id) => !archivedSet.has(id));
+
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      archivedChatIds: nextArchived,
+      pinnedChatIds: nextPinned,
+      updatedAt: serverTimestamp(),
+    });
+    return freshIds;
+  } catch {
+    return [];
+  }
+}
+
 export async function applyChatWallpaper(
   uid: string,
   wallpaper: WallpaperId,
@@ -1159,22 +1238,21 @@ export async function pinMessageInChat(
   uid: string,
   message: ChatMessage
 ): Promise<void> {
+  const cleanText = sanitizeChatPreviewText(message.text, message.type);
   const preview =
     message.type === 'image'
       ? message.viewOnce
         ? 'View-once photo'
-        : message.text.trim() || 'Shared a photo'
+        : cleanText || 'Shared a photo'
       : message.type === 'audio'
       ? `Voice message (${formatAudioDuration(message.audioDuration)})`
       : message.type === 'file'
-      ? message.fileName?.trim() || 'Document'
+      ? message.fileName?.trim() || 'Media message'
       : message.type === 'poll'
-      ? `Poll: ${message.text.trim() || 'Group Poll'}`
+      ? `Poll: ${cleanText || 'Group Poll'}`
       : message.type === 'meet'
-      ? message.text.trim() || 'Google Meet video call'
-      : isLegacyEncryptedText(message.text)
-      ? 'Earlier encrypted message'
-      : message.text.trim() || 'Pinned message';
+      ? cleanText || 'Google Meet video call'
+      : cleanText || 'Pinned message';
 
   try {
     await updateDoc(doc(db, 'chats', chatId), {
@@ -1399,6 +1477,17 @@ export async function sendMeetMessage(
 
   try {
     await batch.commit();
+    if (!(chat.type === 'direct' && chat.memberUids.includes(BAATCHEET_AI_UID))) {
+      void notifyChatMembersViaFcm({
+        chatId: chat.id,
+        title:
+          chat.type === 'group' && chat.name
+            ? `${sender.displayName.trim() || 'User'} · ${chat.name}`
+            : sender.displayName.trim() || 'User',
+        body: `Google Meet: ${note.slice(0, 140)}`,
+        senderAvatar: auth.currentUser?.photoURL || undefined,
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `chats/${chat.id}/messages/${messageId}`);
   }
@@ -1537,14 +1626,15 @@ export async function sendVoiceMessage(
   sender: { uid: string; displayName: string },
   audioData: string,
   durationSec: number,
-  replyTo?: MessageReply | null
+  replyTo?: MessageReply | null,
+  clientMessageId?: string
 ): Promise<void> {
   const safeAudio = audioData.slice(0, LIMITS.AUDIO_MSG_MAX_CHARS);
   if (safeAudio.length < 20) {
     throw new Error('Voice recording was too short.');
   }
   const safeDuration = Math.max(0, Math.min(300, Math.round(durationSec)));
-  const messageId = generateRandomId('msg', 16);
+  const messageId = clientMessageId || generateRandomId('msg', 16);
   const batch = writeBatch(db);
 
   batch.set(doc(db, 'chats', chat.id, 'messages', messageId), {
@@ -1578,6 +1668,17 @@ export async function sendVoiceMessage(
 
   try {
     await batch.commit();
+    if (!(chat.type === 'direct' && chat.memberUids.includes(BAATCHEET_AI_UID))) {
+      void notifyChatMembersViaFcm({
+        chatId: chat.id,
+        title:
+          chat.type === 'group' && chat.name
+            ? `${sender.displayName.trim() || 'User'} · ${chat.name}`
+            : sender.displayName.trim() || 'User',
+        body: `Voice message (${formatAudioDuration(safeDuration)})`,
+        senderAvatar: auth.currentUser?.photoURL || undefined,
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `chats/${chat.id}/messages/${messageId}`);
   }
@@ -1661,8 +1762,8 @@ export async function forwardMessageToChat(
   } else {
     nextType = 'text';
     nextText = isLegacyEncryptedText(nextText)
-      ? 'Earlier encrypted message'
-      : nextText || 'Forwarded message';
+      ? 'Encrypted message'
+      : sanitizeChatPreviewText(nextText, 'text') || 'Forwarded message';
     lastSummary = nextText;
   }
 
@@ -1842,6 +1943,18 @@ export async function createCallSession(params: {
 
   try {
     await setDoc(doc(db, 'calls', callId), payload);
+    void notifyChatMembersViaFcm({
+      chatId: params.chatId,
+      title: params.caller.displayName.trim() || 'Sanvad Call',
+      body:
+        params.callType === 'video'
+          ? 'Incoming video call'
+          : params.callType === 'screen'
+          ? 'Started a live screen share'
+          : 'Incoming voice call',
+      senderAvatar: params.caller.photoUrl || auth.currentUser?.photoURL || undefined,
+      callType: params.callType,
+    });
     return callId;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);

@@ -242,21 +242,36 @@ export const MemeStickerEditorModal: React.FC<MemeStickerEditorModalProps> = ({
     try {
       const exportCanvas = document.createElement('canvas');
       const isSticker = cropMode === 'sticker' || cropMode === 'circle';
-      const targetSize = isSticker ? 440 : 760;
+      const targetSize = isSticker ? 720 : 1440;
       renderToCanvas(exportCanvas, targetSize);
 
       let outUrl = '';
       if (isSticker) {
-        outUrl = exportCanvas.toDataURL('image/webp', 0.85);
+        let q = 0.92;
+        outUrl = exportCanvas.toDataURL('image/webp', q);
+        while (outUrl.startsWith('data:image/webp') && outUrl.length > LIMITS.IMAGE_MSG_MAX_CHARS && q > 0.5) {
+          q -= 0.08;
+          outUrl = exportCanvas.toDataURL('image/webp', q);
+        }
         if (!outUrl.startsWith('data:image/webp') || outUrl.length > LIMITS.IMAGE_MSG_MAX_CHARS) {
           outUrl = exportCanvas.toDataURL('image/png');
         }
       } else {
-        let q = 0.86;
-        outUrl = exportCanvas.toDataURL('image/jpeg', q);
-        while (outUrl.length > LIMITS.IMAGE_MSG_MAX_CHARS && q > 0.45) {
-          q -= 0.1;
+        let q = 0.92;
+        outUrl = exportCanvas.toDataURL('image/webp', q);
+        if (outUrl.startsWith('data:image/webp')) {
+          while (outUrl.length > LIMITS.IMAGE_MSG_MAX_CHARS && q > 0.5) {
+            q -= 0.08;
+            outUrl = exportCanvas.toDataURL('image/webp', q);
+          }
+        }
+        if (!outUrl.startsWith('data:image/webp') || outUrl.length > LIMITS.IMAGE_MSG_MAX_CHARS) {
+          q = 0.9;
           outUrl = exportCanvas.toDataURL('image/jpeg', q);
+          while (outUrl.length > LIMITS.IMAGE_MSG_MAX_CHARS && q > 0.48) {
+            q -= 0.08;
+            outUrl = exportCanvas.toDataURL('image/jpeg', q);
+          }
         }
       }
       onApply(outUrl);

@@ -1,3 +1,10 @@
+import { App as CapacitorApp } from '@capacitor/app';
+import {
+  PushNotifications,
+  type ActionPerformed,
+  type PushNotificationSchema,
+  type Token,
+} from '@capacitor/push-notifications';
 import {
   getMessaging,
   getToken,
@@ -7,7 +14,10 @@ import {
   type Messaging,
 } from 'firebase/messaging';
 import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { buildApiUrl } from './apiBase';
+import { isNativeCapacitor } from './capacitor';
 import { auth, db, firebaseApp, handleFirestoreError, OperationType } from './firebase';
+import { sanitizeChatPreviewText } from './validation';
 
 const SOUND_KEY = 'sanvad_sound_alerts';
 const TYPING_SOUND_KEY = 'sanvad_typing_sound';
@@ -15,9 +25,18 @@ const SEND_SOUND_KEY = 'sanvad_send_sound';
 const PUSH_KEY = 'sanvad_push_alerts';
 const FCM_TOKEN_CACHE_PREFIX = 'sanvad_fcm_token_';
 const PUSH_BANNER_DISMISSED_PREFIX = 'sanvad_push_banner_dismissed_';
+const ANDROID_PUSH_CHANNEL_ID = 'sanvad_messages';
 
 let audioCtx: AudioContext | null = null;
 let cachedMessaging: Messaging | null = null;
+let cachedNativePermission: NotificationPermissionState = 'default';
+let nativeListenersInitialized = false;
+let nativeChannelCreated = false;
+let pendingNativeOpenChatId: string | null = null;
+let activeNativeForegroundHandler: ((notification: PushNotificationSchema) => void) | null = null;
+let activeNativeTapHandler: ((chatId: string) => void) | null = null;
+let activeRegistrationUid: string | null = null;
+let registrationResolvers: Array<(token: string | null, errorMsg?: string) => void> = [];
 
 export type NotificationPermissionState = NotificationPermission | 'unsupported';
 
@@ -33,7 +52,29 @@ export interface FcmSyncResult {
   message?: string;
 }
 
+function mapCapacitorPermission(receive?: string): NotificationPermissionState {
+  if (receive === 'granted') return 'granted';
+  if (receive === 'denied') return 'denied';
+  return 'default';
+}
+
+export async function syncNativeNotificationPermission(): Promise<NotificationPermissionState> {
+  if (!isNativeCapacitor()) {
+    return getNotificationPermission();
+  }
+  try {
+    const status = await PushNotifications.checkPermissions();
+    cachedNativePermission = mapCapacitorPermission(status.receive);
+    return cachedNativePermission;
+  } catch {
+    return 'unsupported';
+  }
+}
+
 export function getNotificationPermission(): NotificationPermissionState {
+  if (isNativeCapacitor()) {
+    return cachedNativePermission;
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -41,6 +82,9 @@ export function getNotificationPermission(): NotificationPermissionState {
 }
 
 export function isPushMessagingSupported(): boolean {
+  if (isNativeCapacitor()) {
+    return true;
+  }
   return (
     typeof window !== 'undefined' &&
     'Notification' in window &&
@@ -135,7 +179,156 @@ export function dismissPushPromptBanner(uid: string): void {
   }
 }
 
+async function ensureAndroidNotificationChannel(): Promise<void> {
+  if (!isNativeCapacitor() || nativeChannelCreated) return;
+  nativeChannelCreated = true;
+  try {
+    await PushNotifications.createChannel({
+      id: ANDROID_PUSH_CHANNEL_ID,
+      name: 'Chat Messages & Calls',
+      description: 'Real-time messages and call alerts from Sanvad',
+      importance: 5,
+      visibility: 1,
+      sound: 'default',
+      vibration: true,
+      lights: true,
+    });
+  } catch {
+    nativeChannelCreated = false;
+  }
+}
+
+function extractChatIdFromDeepLink(rawUrl: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const parsed = new URL(rawUrl);
+    const queryChat = parsed.searchParams.get('chatId')?.trim();
+    if (queryChat) return queryChat;
+    const pathMatch = parsed.pathname.match(/\/chat\/([^/?#]+)/i);
+    if (pathMatch?.[1]) return decodeURIComponent(pathMatch[1]).trim();
+    if (parsed.host === 'chat') {
+      const seg = parsed.pathname.replace(/^\/+/, '').split('/')[0];
+      if (seg) return decodeURIComponent(seg).trim();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function dispatchDeepLinkChatId(chatId: string): void {
+  const clean = chatId.trim();
+  if (!clean) return;
+  pendingNativeOpenChatId = clean;
+  activeNativeTapHandler?.(clean);
+  window.dispatchEvent(new CustomEvent('sanvad:open-chat', { detail: { chatId: clean } }));
+}
+
+function ensureNativePushListeners(): void {
+  if (!isNativeCapacitor() || nativeListenersInitialized) return;
+  nativeListenersInitialized = true;
+
+  void PushNotifications.addListener('registration', (token: Token) => {
+    const value = token?.value?.trim() || '';
+    if (value && activeRegistrationUid && auth.currentUser?.uid === activeRegistrationUid) {
+      void saveFcmTokenToUserProfile(activeRegistrationUid, value);
+    }
+    const resolvers = registrationResolvers.splice(0, registrationResolvers.length);
+    for (const resolve of resolvers) {
+      resolve(value || null);
+    }
+  });
+
+  void PushNotifications.addListener('registrationError', (err) => {
+    const detail =
+      typeof err?.error === 'string' && err.error
+        ? err.error
+        : 'Android FCM registration failed. Ensure android/app/google-services.json is configured.';
+    const resolvers = registrationResolvers.splice(0, registrationResolvers.length);
+    for (const resolve of resolvers) {
+      resolve(null, detail);
+    }
+  });
+
+  void PushNotifications.addListener(
+    'pushNotificationReceived',
+    (notification: PushNotificationSchema) => {
+      activeNativeForegroundHandler?.(notification);
+    }
+  );
+
+  void PushNotifications.addListener(
+    'pushNotificationActionPerformed',
+    (action: ActionPerformed) => {
+      const rawData = action?.notification?.data as Record<string, unknown> | undefined;
+      const directChatId = typeof rawData?.chatId === 'string' ? rawData.chatId.trim() : '';
+      const urlChatId =
+        typeof rawData?.url === 'string' ? extractChatIdFromDeepLink(rawData.url) : '';
+      const chatId = directChatId || urlChatId;
+      if (chatId) {
+        dispatchDeepLinkChatId(chatId);
+      }
+    }
+  );
+
+  void CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+    const chatId = extractChatIdFromDeepLink(url);
+    if (chatId) {
+      dispatchDeepLinkChatId(chatId);
+    }
+  });
+
+  void CapacitorApp.getLaunchUrl()
+    .then((launch) => {
+      if (launch?.url) {
+        const chatId = extractChatIdFromDeepLink(launch.url);
+        if (chatId) {
+          dispatchDeepLinkChatId(chatId);
+        }
+      }
+    })
+    .catch(() => {
+      // Ignore launch URL lookup failure
+    });
+}
+
+export function consumePendingNativeOpenChatId(): string | null {
+  const value = pendingNativeOpenChatId;
+  pendingNativeOpenChatId = null;
+  return value;
+}
+
+export function subscribeNativePushEvents(handlers: {
+  onForeground?: (notification: PushNotificationSchema) => void;
+  onTapChat?: (chatId: string) => void;
+}): () => void {
+  if (!isNativeCapacitor()) return () => {};
+  ensureNativePushListeners();
+  activeNativeForegroundHandler = handlers.onForeground || null;
+  activeNativeTapHandler = handlers.onTapChat || null;
+  return () => {
+    if (activeNativeForegroundHandler === handlers.onForeground) {
+      activeNativeForegroundHandler = null;
+    }
+    if (activeNativeTapHandler === handlers.onTapChat) {
+      activeNativeTapHandler = null;
+    }
+  };
+}
+
 export async function requestBrowserNotificationPermission(): Promise<NotificationPermissionState> {
+  if (isNativeCapacitor()) {
+    try {
+      const res = await PushNotifications.requestPermissions();
+      cachedNativePermission = mapCapacitorPermission(res.receive);
+      if (cachedNativePermission === 'granted') {
+        setPushAlertsEnabled(true);
+      }
+      return cachedNativePermission;
+    } catch {
+      return cachedNativePermission;
+    }
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -258,9 +451,77 @@ export async function removeFcmTokenFromUserProfile(uid: string): Promise<void> 
   }
 }
 
+async function registerNativeAndroidFcmToken(uid: string): Promise<FcmSyncResult> {
+  const perm = await syncNativeNotificationPermission();
+  if (perm !== 'granted') {
+    return {
+      ok: false,
+      token: null,
+      reason: 'permission-denied',
+      message: 'Android notification permission is not granted yet.',
+    };
+  }
+
+  activeRegistrationUid = uid;
+  ensureNativePushListeners();
+  await ensureAndroidNotificationChannel();
+
+  return new Promise<FcmSyncResult>((resolve) => {
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({
+        ok: false,
+        token: null,
+        reason: 'error',
+        message:
+          'FCM token timed out. Make sure android/app/google-services.json was included in your APK build.',
+      });
+    }, 9000);
+
+    registrationResolvers.push((token, errorMsg) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      if (token) {
+        void saveFcmTokenToUserProfile(uid, token);
+        resolve({ ok: true, token });
+      } else {
+        resolve({
+          ok: false,
+          token: null,
+          reason: 'error',
+          message:
+            errorMsg ||
+            'Could not register Android FCM token. Check android/app/google-services.json.',
+        });
+      }
+    });
+
+    void PushNotifications.register().catch((err) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      resolve({
+        ok: false,
+        token: null,
+        reason: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Android Push registration requires google-services.json in the APK.',
+      });
+    });
+  });
+}
+
 export async function registerFcmDeviceToken(uid: string): Promise<FcmSyncResult> {
   if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) {
     return { ok: false, token: null, reason: 'error', message: 'Sign in required.' };
+  }
+  if (isNativeCapacitor()) {
+    return registerNativeAndroidFcmToken(uid);
   }
   if (!isPushMessagingSupported()) {
     return {
@@ -353,9 +614,11 @@ export async function enableAndRegisterFcmNotifications(
       reason: permission === 'unsupported' ? 'unsupported' : 'permission-denied',
       message:
         permission === 'denied'
-          ? 'Notifications blocked in browser settings. Allow notifications via the site lock icon.'
+          ? isNativeCapacitor()
+            ? 'Notifications blocked. Allow notifications in Android Settings > Apps > Sanvad.'
+            : 'Notifications blocked in browser settings. Allow notifications via the site lock icon.'
           : permission === 'unsupported'
-          ? 'Notifications are not supported in this browser.'
+          ? 'Notifications are not supported on this device.'
           : 'Notification permission was dismissed.',
     };
   }
@@ -365,9 +628,51 @@ export async function enableAndRegisterFcmNotifications(
   return { permission, ...syncRes };
 }
 
+export async function notifyChatMembersViaFcm(params: {
+  chatId: string;
+  title: string;
+  body: string;
+  senderAvatar?: string;
+  callType?: 'audio' | 'video' | 'screen';
+}): Promise<void> {
+  try {
+    const current = auth.currentUser;
+    if (!current || !params.chatId) return;
+    const idToken = await current.getIdToken();
+    if (!idToken) return;
+
+    const safeAvatar =
+      params.senderAvatar &&
+      params.senderAvatar.startsWith('https://') &&
+      params.senderAvatar.length <= 400
+        ? params.senderAvatar
+        : undefined;
+
+    await fetch(buildApiUrl('/api/push/send'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        chatId: params.chatId,
+        title: params.title,
+        body: sanitizeChatPreviewText(params.body, params.callType ? 'meet' : 'text') || 'New message',
+        ...(safeAvatar ? { senderAvatar: safeAvatar } : {}),
+        ...(params.callType ? { callType: params.callType } : {}),
+      }),
+    });
+  } catch {
+    // Non-blocking push delivery; never interrupt message sending
+  }
+}
+
 export function subscribeForegroundFcmMessages(
   onPayload: (payload: MessagePayload) => void
 ): () => void {
+  if (isNativeCapacitor()) {
+    return () => {};
+  }
   let cancelled = false;
   let unsubscribe: (() => void) | null = null;
 
@@ -545,10 +850,12 @@ export async function showMessagePushNotification(params: {
   tag?: string;
   icon?: string;
 }): Promise<void> {
+  if (isNativeCapacitor()) return;
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted' || !getPushAlertsEnabled()) return;
 
-  const { title, body, chatId, tag } = params;
+  const { title, chatId, tag } = params;
+  const body = sanitizeChatPreviewText(params.body, 'text') || 'New message';
   const resolvedIcon = resolveNotificationIcon(params.icon);
   const deepUrl = chatId ? `/?chatId=${encodeURIComponent(chatId)}` : '/';
 

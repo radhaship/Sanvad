@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
 import { getInitials } from '../lib/imageUtils';
 
@@ -9,6 +9,8 @@ interface AvatarProps {
   isGroup?: boolean;
   isOnline?: boolean;
   showPresence?: boolean;
+  onClick?: (e: React.MouseEvent | React.KeyboardEvent) => void;
+  title?: string;
 }
 
 const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -42,12 +44,41 @@ export const Avatar: React.FC<AvatarProps> = ({
   isGroup = false,
   isOnline = false,
   showPresence = false,
+  onClick,
+  title,
 }) => {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [src]);
+
   const hasImage = Boolean(src && src.trim().length > 0 && !imgError);
+  const clickable = Boolean(onClick && hasImage);
 
   return (
-    <div className="relative inline-flex shrink-0 select-none">
+    <div
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      title={clickable ? title || `View ${name}'s photo` : title}
+      aria-label={clickable ? `View ${name}'s photo full screen` : undefined}
+      onClick={clickable ? onClick : undefined}
+      onKeyDown={
+        clickable
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick?.(e);
+              }
+            }
+          : undefined
+      }
+      className={`relative inline-flex shrink-0 select-none ${
+        clickable
+          ? 'cursor-pointer rounded-full transition-transform duration-150 hover:scale-105 active:scale-95'
+          : ''
+      }`}
+    >
       {hasImage ? (
         <img
           src={src}

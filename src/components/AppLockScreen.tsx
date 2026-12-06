@@ -106,15 +106,15 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   }, [pin, checking]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0B0F17] text-white flex flex-col items-center justify-center p-6 select-none">
+    <div className="fixed inset-0 z-50 bg-[#101514] text-[#EAF1ED] flex flex-col items-center justify-center p-6 select-none">
       <div className="w-full max-w-xs flex flex-col items-center text-center space-y-6">
-        <div className="w-16 h-16 rounded-2xl bg-teal-500/15 border border-teal-400/30 flex items-center justify-center">
-          <Lock className="w-7 h-7 text-teal-400" />
+        <div className="w-16 h-16 rounded-2xl bg-[#2E5A4C]/20 border border-[#7FBFA8]/25 flex items-center justify-center">
+          <Lock className="w-7 h-7 text-[#7FBFA8]" />
         </div>
 
         <div className="space-y-1">
-          <h1 className="font-display text-xl font-bold">Sanvad is Locked</h1>
-          <p className="text-xs text-slate-400">Enter 4-digit PIN for {userName}</p>
+          <h1 className="font-display text-xl font-semibold">Sanvad is Locked</h1>
+          <p className="text-xs text-[#9AB0A6]">Enter 4-digit PIN for {userName}</p>
         </div>
 
         {/* PIN dots */}
@@ -126,8 +126,8 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 key={idx}
                 className={`w-4 h-4 rounded-full border-2 transition-all duration-150 ${
                   filled
-                    ? 'bg-teal-400 border-teal-400 scale-110'
-                    : 'border-slate-600 bg-transparent'
+                    ? 'bg-[#7FBFA8] border-[#7FBFA8] scale-110'
+                    : 'border-[#33443E] bg-transparent'
                 }`}
               />
             );
@@ -138,8 +138,8 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
           {error ? (
             <p className="text-xs font-medium text-rose-400">{error}</p>
           ) : (
-            <p className="text-[11px] text-slate-500 flex items-center gap-1 justify-center">
-              <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
+            <p className="text-[11px] text-[#7D9289] flex items-center gap-1 justify-center">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#7FBFA8]" />
               <span>Privacy lock active</span>
             </p>
           )}
@@ -152,7 +152,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
               key={digit}
               type="button"
               onClick={() => handleDigit(digit)}
-              className="h-14 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 active:scale-95 text-lg font-semibold transition-all cursor-pointer tabular-nums"
+              className="h-14 rounded-2xl bg-[#18211E] hover:bg-[#212E2A] active:scale-95 text-lg font-semibold transition-all cursor-pointer tabular-nums"
             >
               {digit}
             </button>
@@ -161,7 +161,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
           <button
             type="button"
             onClick={() => handleDigit('0')}
-            className="h-14 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 active:scale-95 text-lg font-semibold transition-all cursor-pointer tabular-nums"
+            className="h-14 rounded-2xl bg-[#18211E] hover:bg-[#212E2A] active:scale-95 text-lg font-semibold transition-all cursor-pointer tabular-nums"
           >
             0
           </button>
@@ -169,7 +169,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
             type="button"
             onClick={handleBackspace}
             aria-label="Backspace"
-            className="h-14 rounded-2xl bg-slate-800/40 hover:bg-slate-700/60 active:scale-95 flex items-center justify-center text-slate-300 transition-all cursor-pointer"
+            className="h-14 rounded-2xl bg-[#161D1B] hover:bg-[#212E2A] active:scale-95 flex items-center justify-center text-[#BDD4CA] transition-all cursor-pointer"
           >
             <Delete className="w-5 h-5" />
           </button>

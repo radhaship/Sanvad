@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   Ban,
   Bell,
   BookOpen,
@@ -7,6 +8,7 @@ import {
   Check,
   CheckCheck,
   Copy,
+  Gauge,
   Keyboard,
   Lock,
   LogOut,
@@ -19,7 +21,14 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { isNativeCapacitor } from '../lib/capacitor';
 import { compressAvatarImage } from '../lib/imageUtils';
+import {
+  getAutoArchiveEnabled,
+  getDataSaverEnabled,
+  setAutoArchiveEnabled,
+  setDataSaverEnabled,
+} from '../lib/preferences';
 import {
   enableAndRegisterFcmNotifications,
   getCachedDeviceFcmToken,
@@ -37,6 +46,7 @@ import {
   setSoundAlertsEnabled,
   setTypingSoundEnabled,
   showMessagePushNotification,
+  syncNativeNotificationPermission,
 } from '../lib/notifications';
 import { LIMITS, sanitizeHandle } from '../lib/validation';
 import {
@@ -50,10 +60,10 @@ import { Avatar } from './Avatar';
 import { PWAInstallButton } from './PWAInstallButton';
 
 const ACCENT_OPTIONS: Array<{ id: AccentColorId; label: string; swatch: string }> = [
-  { id: 'teal', label: 'Teal', swatch: '#0f766e' },
-  { id: 'indigo', label: 'Indigo', swatch: '#4338ca' },
-  { id: 'rose', label: 'Rose', swatch: '#be123c' },
-  { id: 'emerald', label: 'Emerald', swatch: '#047857' },
+  { id: 'teal', label: 'Calm Sage', swatch: '#2e5a4c' },
+  { id: 'indigo', label: 'Soft Indigo', swatch: '#535e8e' },
+  { id: 'rose', label: 'Dusty Rose', swatch: '#9a5b68' },
+  { id: 'emerald', label: 'Calm Moss', swatch: '#3d6b55' },
 ];
 
 const FONT_SIZE_OPTIONS: Array<{ id: FontSizeId; label: string; sample: string }> = [
@@ -81,6 +91,7 @@ interface ProfileModalProps {
   onToggleTheme: () => void;
   onOpenWallpaper?: () => void;
   onOpenTutorial?: () => void;
+  onPreviewPhoto?: (url: string, caption?: string) => void;
   onNotificationStateChange?: () => void;
   onSignOut: () => Promise<void>;
   onClose: () => void;
@@ -97,6 +108,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onToggleTheme,
   onOpenWallpaper,
   onOpenTutorial,
+  onPreviewPhoto,
   onNotificationStateChange,
   onSignOut,
   onClose,
@@ -110,6 +122,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const isNativeAndroid = isNativeCapacitor();
   const [permState, setPermState] = useState(getNotificationPermission);
   const [pushOn, setPushOn] = useState(getPushAlertsEnabled);
   const [fcmSyncing, setFcmSyncing] = useState(false);
@@ -117,6 +130,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [deviceTokenReady, setDeviceTokenReady] = useState(() =>
     Boolean(getCachedDeviceFcmToken(user.uid))
   );
+
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    void syncNativeNotificationPermission().then((perm) => {
+      setPermState(perm);
+      setPushOn(perm === 'granted' && getPushAlertsEnabled());
+    });
+  }, [isNativeAndroid]);
   const [soundOn, setSoundOn] = useState(getSoundAlertsEnabled);
   const [typingSoundOn, setTypingSoundOn] = useState(getTypingSoundEnabled);
   const [sendSoundOn, setSendSoundOn] = useState(getSendSoundEnabled);
@@ -135,6 +156,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     return val === 'sm' || val === 'lg' ? val : 'md';
   });
   const [savingAppearance, setSavingAppearance] = useState(false);
+  const [autoArchiveOn, setAutoArchiveOn] = useState(() => getAutoArchiveEnabled(user.uid));
+  const [dataSaverOn, setDataSaverOn] = useState(() => getDataSaverEnabled());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleChangeAppearance = async (nextPrefs: {
@@ -247,10 +270,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full sm:max-w-md max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div className="w-full sm:max-w-md max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#161D1B] border border-[#E4E6E1] dark:border-[#24302C] shadow-2xl overflow-hidden">
         <div className="sm:hidden w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3 shrink-0" />
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">Profile &amp; Settings</h3>
+        <div className="px-5 py-4 border-b border-[#ECEEE9] dark:border-[#24302C] flex items-center justify-between shrink-0">
+          <h3 className="text-base font-bold text-[#1F2925] dark:text-[#EAF1ED]">Profile &amp; Settings</h3>
           <button
             type="button"
             onClick={onClose}
@@ -262,10 +285,20 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         </div>
 
         <div className="overflow-y-auto chat-scroll p-5 space-y-5">
-          {/* Avatar upload */}
+          {/* Avatar upload & full-screen preview */}
           <div className="flex items-center gap-4">
             <div className="relative">
-              <Avatar src={photoUrl} name={displayName || user.displayName} size="xl" />
+              <Avatar
+                src={photoUrl}
+                name={displayName || user.displayName}
+                size="xl"
+                onClick={
+                  photoUrl && onPreviewPhoto
+                    ? () => onPreviewPhoto(photoUrl, displayName || user.displayName)
+                    : undefined
+                }
+                title="Tap to view profile photo full screen"
+              />
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -287,13 +320,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold truncate">{displayName || user.displayName}</p>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{user.email}</p>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="mt-2 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
-              >
-                Change profile photo
-              </button>
+              <div className="mt-2 flex items-center gap-3 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+                >
+                  Change photo
+                </button>
+                {photoUrl && onPreviewPhoto && (
+                  <button
+                    type="button"
+                    onClick={() => onPreviewPhoto(photoUrl, displayName || user.displayName)}
+                    className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                  >
+                    View full screen
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -406,7 +450,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <button
               type="submit"
               disabled={saving}
-              className="w-full min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+              className="w-full min-h-[44px] rounded-xl sanvad-accent-bg disabled:opacity-60 text-sm font-semibold transition-colors cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Profile'}
             </button>
@@ -540,6 +584,58 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 )}
               </div>
 
+              {/* Auto-Archive Inactive Chats (30 Days) */}
+              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
+                    <Archive
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        autoArchiveOn ? 'text-[#2E5A4C] dark:text-[#7FBFA8]' : 'text-slate-400'
+                      }`}
+                    />
+                    <span>Auto-Archive Inactive Chats (30 Days)</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                    Automatically move chats with no activity for 30 days to Archived to keep your inbox calm. Pinned chats stay in inbox.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoArchiveOn}
+                  aria-label="Toggle auto-archive inactive chats"
+                  onClick={() => {
+                    const next = !autoArchiveOn;
+                    setAutoArchiveEnabled(user.uid, next);
+                    setAutoArchiveOn(next);
+                  }}
+                  className="min-h-[44px] px-1 flex items-center gap-2 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5A4C] rounded-lg"
+                >
+                  <span
+                    className={`text-xs font-semibold tabular-nums ${
+                      autoArchiveOn
+                        ? 'text-[#2E5A4C] dark:text-[#7FBFA8]'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {autoArchiveOn ? 'On' : 'Off'}
+                  </span>
+                  <span
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-150 ${
+                      autoArchiveOn
+                        ? 'bg-[#2E5A4C] dark:bg-[#3A6B5B]'
+                        : 'bg-slate-300 dark:bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150 ${
+                        autoArchiveOn ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
+
               {/* Blocked Contacts */}
               <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
                 <p className="text-xs font-semibold flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
@@ -589,7 +685,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <div className="min-w-0">
                     <p className="text-xs font-semibold flex items-center gap-1.5">
                       <Bell className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
-                      <span>Web Push Notifications (FCM)</span>
+                      <span>
+                        {isNativeAndroid
+                          ? 'Android Push Notifications (FCM)'
+                          : 'Web Push Notifications (FCM)'}
+                      </span>
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       {permState === 'granted'
@@ -597,11 +697,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           ? `Synced (${user.fcmTokens?.length || 1} device${
                               (user.fcmTokens?.length || 1) === 1 ? '' : 's'
                             }) · Tap alerts jump straight to chat`
+                          : isNativeAndroid
+                          ? 'Permission granted · Tap Sync Token for Android FCM'
                           : 'Browser alerts active · Tap Sync Token for FCM'
                         : permState === 'denied'
-                        ? 'Blocked in browser site settings'
+                        ? isNativeAndroid
+                          ? 'Blocked in Android Settings > Apps > Sanvad'
+                          : 'Blocked in browser site settings'
                         : permState === 'unsupported'
-                        ? 'Not supported in this browser'
+                        ? 'Not supported on this device'
                         : 'Get WhatsApp-style background message alerts'}
                     </p>
                   </div>
@@ -760,7 +864,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <span className="text-xs font-semibold flex items-center gap-1.5">
-                    <Send className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                    <Send className="w-3.5 h-3.5 text-[#2E5A4C] dark:text-[#7FBFA8]" />
                     <span>Send Message Sound</span>
                   </span>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -778,13 +882,72 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   }}
                   className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold cursor-pointer shrink-0 ${
                     sendSoundOn
-                      ? 'bg-teal-700 text-white'
+                      ? 'bg-[#2E5A4C] text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   {sendSoundOn ? 'Sound On' : 'Off'}
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Media & Data Usage */}
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Media &amp; Data Usage
+            </p>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
+                  <Gauge
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      dataSaverOn ? 'text-[#2E5A4C] dark:text-[#7FBFA8]' : 'text-slate-400'
+                    }`}
+                  />
+                  <span>Data Saver Mode</span>
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                  {dataSaverOn
+                    ? 'Active: Lower bandwidth & lighter media compression on mobile data.'
+                    : 'Off: Full 1080p / 1440p / 2K / 4K HD photos, camera, calls & screen sharing.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={dataSaverOn}
+                aria-label="Toggle data saver mode"
+                onClick={() => {
+                  const next = !dataSaverOn;
+                  setDataSaverEnabled(next);
+                  setDataSaverOn(next);
+                }}
+                className="min-h-[44px] px-1 flex items-center gap-2 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5A4C] rounded-lg"
+              >
+                <span
+                  className={`text-xs font-semibold tabular-nums ${
+                    dataSaverOn
+                      ? 'text-[#2E5A4C] dark:text-[#7FBFA8]'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {dataSaverOn ? 'On' : 'Off'}
+                </span>
+                <span
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-150 ${
+                    dataSaverOn
+                      ? 'bg-[#2E5A4C] dark:bg-[#3A6B5B]'
+                      : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150 ${
+                      dataSaverOn ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
           </div>
 
@@ -856,7 +1019,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               {/* Live preview */}
               <div className="pt-2 flex justify-end">
-                <div className="sanvad-accent-bg px-3.5 py-2 rounded-2xl rounded-tr-sm max-w-[85%] shadow-xs">
+                <div className="sanvad-bubble-sent px-3.5 py-2 rounded-2xl rounded-tr-sm max-w-[85%] shadow-xs">
                   <p className="sanvad-msg-text">
                     Namaste! Yeh aapki chat theme aur text size ka live preview hai ✨
                   </p>
@@ -914,7 +1077,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200 hover:bg-teal-50 dark:hover:bg-teal-950/60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <BookOpen className="w-4 h-4" />
-                <span>App Guide &amp; Mobile Install Tutorial</span>
+                <span>App Guide</span>
               </button>
             )}
 

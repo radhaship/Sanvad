@@ -12,6 +12,12 @@ import {
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
+  acquireBestCameraStream,
+  boostSenderVideoQuality,
+  formatResolutionBadge,
+} from '../lib/mediaQuality';
+import { getDataSaverEnabled } from '../lib/preferences';
+import {
   addCallIceCandidate,
   answerCallSession,
   createCallSession,
@@ -82,6 +88,9 @@ export const WebRTCCallModal: React.FC<WebRTCCallModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [hasRemoteStream, setHasRemoteStream] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [videoQualityBadge, setVideoQualityBadge] = useState<string | null>(null);
+  const [dataSaverActive] = useState(getDataSaverEnabled);
+  const targetMaxBitrate = dataSaverActive ? 800_000 : 4_500_000;
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -177,15 +186,25 @@ export const WebRTCCallModal: React.FC<WebRTCCallModalProps> = ({
   };
 
   const acquireMedia = async (mode: 'user' | 'environment'): Promise<MediaStream> => {
-    const constraints: MediaStreamConstraints =
-      callType === 'video'
-        ? {
-            audio: true,
-            video: { facingMode: mode, width: { ideal: 640 }, height: { ideal: 480 } },
-          }
-        : { audio: true, video: false };
+    if (callType === 'video') {
+      const stream = await acquireBestCameraStream({
+        facingMode: mode,
+        includeAudio: true,
+        mode: 'call',
+        dataSaver: dataSaverActive,
+      });
+      attachLocalPreview(stream);
+      return stream;
+    }
 
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
     attachLocalPreview(stream);
     return stream;
   };
@@ -204,6 +223,12 @@ export const WebRTCCallModal: React.FC<WebRTCCallModalProps> = ({
     localStream.getTracks().forEach((track) => {
       pc.addTrack(track, localStream);
     });
+    if (callType === 'video') {
+      void boostSenderVideoQuality(pc, {
+        maxBitrateBps: targetMaxBitrate,
+        contentHint: 'motion',
+      });
+    }
 
     pc.ontrack = (event) => {
       event.streams[0]?.getTracks().forEach((track) => {
@@ -252,6 +277,12 @@ export const WebRTCCallModal: React.FC<WebRTCCallModalProps> = ({
         stopRingtoneRef.current?.();
         setConnected(true);
         setStatusLabel('Connected');
+        if (callType === 'video') {
+          void boostSenderVideoQuality(pc, {
+            maxBitrateBps: targetMaxBitrate,
+            contentHint: 'motion',
+          });
+        }
       } else if (state === 'disconnected' || state === 'failed') {
         setStatusLabel('Connection lost');
       }
@@ -578,9 +609,11 @@ export const WebRTCCallModal: React.FC<WebRTCCallModalProps> = ({
     if (callType !== 'video' || !pcRef.current || !localStreamRef.current) return;
     const nextMode = facingMode === 'user' ? 'environment' : 'user';
     try {
-      const nextStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: nextMode, width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: false,
+      const nextStream = await acquireBestCameraStream({
+        facingMode: nextMode,
+        includeAudio: false,
+        mode: 'call',
+        dataSaver: dataSaverActive,
       });
       const newVideoTrack = nextStream.getVideoTracks()[0];
       if (!newVideoTrack) return;
@@ -590,6 +623,10 @@ export const WebRTCCallModal: React.FC<WebRTCCallModalProps> = ({
         .find((s) => s.track && s.track.kind === 'video');
       if (sender) {
         await sender.replaceTrack(newVideoTrack);
+        await boostSenderVideoQuality(pcRef.current, {
+          maxBitrateBps: targetMaxBitrate,
+          contentHint: 'motion',
+        });
       }
 
       localStreamRef.current.getVideoTracks().forEach((oldTrack) => {
@@ -618,6 +655,12 @@ export const WebRTCCallModal: React.FC<WebRTCCallModalProps> = ({
           ref={remoteVideoRef}
           autoPlay
           playsInline
+          onLoadedMetadata={() =>
+            setVideoQualityBadge(formatResolutionBadge(remoteVideoRef.current))
+          }
+          onResize={() =>
+            setVideoQualityBadge(formatResolutionBadge(remoteVideoRef.current))
+          }
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
             hasRemoteStream ? 'opacity-100' : 'opacity-0'
           }`}
@@ -637,6 +680,11 @@ export const WebRTCCallModal: React.FC<WebRTCCallModalProps> = ({
               <Phone className="w-3.5 h-3.5 text-teal-300" />
             )}
             <span>{callType === 'video' ? 'P2P Video Call' : 'P2P Voice Call'}</span>
+            {callType === 'video' && (
+              <span className="px-1.5 py-0.5 rounded-full bg-teal-400/20 text-teal-200 text-[10px] font-bold">
+                {dataSaverActive ? 'Data Saver' : videoQualityBadge || '1080p HD'}
+              </span>
+            )}
           </div>
 
           <button

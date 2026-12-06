@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Check, RefreshCw, RotateCcw, Upload, X } from 'lucide-react';
 import { compressChatPhoto } from '../lib/imageUtils';
+import { acquireBestCameraStream } from '../lib/mediaQuality';
 
 interface CameraCaptureModalProps {
   onCaptured: (compressedDataUrl: string) => void;
@@ -40,12 +41,10 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
     const startCamera = async () => {
       try {
-        if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error('Live camera preview is unavailable on this browser.');
-        }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode, width: { ideal: 1280 }, height: { ideal: 960 } },
-          audio: false,
+        const stream = await acquireBestCameraStream({
+          facingMode,
+          includeAudio: false,
+          mode: 'photo',
         });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -87,6 +86,8 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Canvas unavailable.');
 
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       if (facingMode === 'user') {
         ctx.translate(canvas.width, 0);
         ctx.scale(-1, 1);
@@ -94,7 +95,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
       const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, 'image/jpeg', 0.9)
+        canvas.toBlob(resolve, 'image/jpeg', 0.96)
       );
       if (!blob) throw new Error('Could not capture photo.');
       const file = new File([blob], 'camera-capture.jpg', { type: 'image/jpeg' });

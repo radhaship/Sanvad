@@ -1,8 +1,9 @@
 import React from 'react';
-import { Check, CheckCheck, Clock } from 'lucide-react';
+import { AlertCircle, Check, CheckCheck, Clock } from 'lucide-react';
 
 interface TickMarksProps {
   pending?: boolean;
+  failed?: boolean;
   deliveredCount: number;
   readCount: number;
   memberCount: number;
@@ -13,6 +14,7 @@ interface TickMarksProps {
 
 export const TickMarks: React.FC<TickMarksProps> = ({
   pending = false,
+  failed = false,
   deliveredCount,
   readCount,
   memberCount,
@@ -22,10 +24,22 @@ export const TickMarks: React.FC<TickMarksProps> = ({
 }) => {
   if (!isOwn) return null;
 
+  if (failed) {
+    return (
+      <span title="Failed to send" aria-label="Failed to send" className="inline-flex items-center">
+        <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+      </span>
+    );
+  }
+
   if (pending) {
     return (
       <span title="Sending..." aria-label="Sending" className="inline-flex items-center">
-        <Clock className={`w-3.5 h-3.5 ${onDarkBubble ? 'text-teal-200' : 'text-slate-400'}`} />
+        <Clock
+          className={`w-3.5 h-3.5 ${
+            onDarkBubble ? 'text-[#4A685E] dark:text-[#9FC0B4]' : 'text-slate-400'
+          }`}
+        />
       </span>
     );
   }
@@ -47,7 +61,9 @@ export const TickMarks: React.FC<TickMarksProps> = ({
       <span title={label} aria-label={label} className="inline-flex items-center">
         <CheckCheck
           className={`w-4 h-4 ${
-            onDarkBubble ? 'text-sky-300' : 'text-sky-500 dark:text-sky-400'
+            onDarkBubble
+              ? 'text-sky-600 dark:text-sky-400'
+              : 'text-sky-500 dark:text-sky-400'
           }`}
         />
       </span>
@@ -59,7 +75,7 @@ export const TickMarks: React.FC<TickMarksProps> = ({
       <span title="Delivered" aria-label="Delivered" className="inline-flex items-center">
         <CheckCheck
           className={`w-4 h-4 ${
-            onDarkBubble ? 'text-teal-100/80' : 'text-slate-400 dark:text-slate-500'
+            onDarkBubble ? 'text-[#4E6960] dark:text-[#98B4AA]' : 'text-slate-400 dark:text-slate-500'
           }`}
         />
       </span>
@@ -70,7 +86,7 @@ export const TickMarks: React.FC<TickMarksProps> = ({
     <span title="Sent" aria-label="Sent" className="inline-flex items-center">
       <Check
         className={`w-3.5 h-3.5 ${
-          onDarkBubble ? 'text-teal-100/80' : 'text-slate-400 dark:text-slate-500'
+          onDarkBubble ? 'text-[#4E6960] dark:text-[#98B4AA]' : 'text-slate-400 dark:text-slate-500'
         }`}
       />
     </span>

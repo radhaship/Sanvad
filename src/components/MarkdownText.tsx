@@ -60,8 +60,8 @@ function renderInlineMarkdown(
           key={`c-${keyIdx++}`}
           className={`px-1.5 py-0.5 rounded-md text-[0.88em] font-mono ${
             onDarkBubble
-              ? 'bg-black/25 text-teal-50'
-              : 'bg-slate-100 dark:bg-slate-900 text-teal-800 dark:text-teal-300 border border-slate-200/70 dark:border-slate-700'
+              ? 'bg-[#2E5A4C]/10 dark:bg-black/25 text-[#1F2925] dark:text-[#EAF1ED]'
+              : 'bg-[#F4F3EF] dark:bg-[#1E2A26] text-[#2E5A4C] dark:text-[#7FBFA8] border border-[#E4E6E1] dark:border-[#2C3B36]'
           }`}
         >
           {token.slice(1, -1)}
@@ -79,7 +79,9 @@ function renderInlineMarkdown(
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
             className={`underline underline-offset-2 font-medium break-all ${
-              onDarkBubble ? 'text-teal-100 hover:text-white' : 'sanvad-accent-text hover:opacity-80'
+              onDarkBubble
+                ? 'text-[#24473C] hover:text-[#1F2925] dark:text-[#8CD1B8] dark:hover:text-white'
+                : 'sanvad-accent-text hover:opacity-80'
             }`}
           >
             {renderSearchHighlight(linkMatch[1], searchQuery)}
@@ -126,7 +128,9 @@ function renderInlineMarkdown(
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
           className={`underline underline-offset-2 break-all ${
-            onDarkBubble ? 'text-teal-100 hover:text-white' : 'sanvad-accent-text hover:opacity-80'
+            onDarkBubble
+              ? 'text-[#24473C] hover:text-[#1F2925] dark:text-[#8CD1B8] dark:hover:text-white'
+              : 'sanvad-accent-text hover:opacity-80'
           }`}
         >
           {renderSearchHighlight(token, searchQuery)}
@@ -140,10 +144,10 @@ function renderInlineMarkdown(
           key={`m-${keyIdx++}`}
           className={`font-semibold px-1 py-0.5 rounded-md ${
             onDarkBubble
-              ? 'bg-white/20 text-white'
+              ? 'bg-[#2E5A4C]/15 text-[#1F2925] dark:bg-white/20 dark:text-white'
               : isSelfMention
               ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200'
-              : 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300'
+              : 'bg-[#E8F1ED] dark:bg-[#1E332C] text-[#2E5A4C] dark:text-[#7FBFA8]'
           }`}
         >
           {renderSearchHighlight(token, searchQuery)}
@@ -238,7 +242,9 @@ export const MarkdownText: React.FC<MarkdownTextProps> = ({
           <hr
             key={`hr-${chunkIdx}-${i}`}
             className={`my-2 ${
-              onDarkBubble ? 'border-white/20' : 'border-slate-200 dark:border-slate-700'
+              onDarkBubble
+                ? 'border-[#2E5A4C]/20 dark:border-white/20'
+                : 'border-[#E4E6E1] dark:border-[#263430]'
             }`}
           />
         );
@@ -271,8 +277,8 @@ export const MarkdownText: React.FC<MarkdownTextProps> = ({
             key={`q-${chunkIdx}-${i}`}
             className={`my-1.5 pl-2.5 border-l-2 italic text-[0.95em] ${
               onDarkBubble
-                ? 'border-teal-200/70 text-teal-50/95'
-                : 'border-teal-500/70 text-slate-600 dark:text-slate-300'
+                ? 'border-[#2E5A4C]/55 text-[#364F46] dark:border-[#7FBFA8]/70 dark:text-[#D5E6DF]'
+                : 'border-[#2E5A4C]/65 text-[#4E6059] dark:text-[#B4C6BF]'
             }`}
           >
             {quoteLines.map((ql, qIdx) => (

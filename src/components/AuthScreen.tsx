@@ -98,12 +98,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <main className="flex-1 w-full max-w-6xl mx-auto px-5 py-10 md:py-16 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
         {/* Left Hero */}
         <section className="lg:col-span-7 space-y-6">
-          <p className="text-xs font-semibold tracking-wide text-teal-700 dark:text-teal-400">
+          <p className="text-xs font-semibold tracking-wide sanvad-accent-text">
             Free forever · Friend-only photo feed · Works like a native app
           </p>
-          <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 dark:text-white leading-[1.12] [text-wrap:balance]">
+          <h1 className="font-display text-3xl sm:text-5xl font-semibold tracking-tight text-[#1F2925] dark:text-[#EAF1ED] leading-[1.15] [text-wrap:balance]">
             Chat with friends, share photos, and{' '}
-            <span className="bg-gradient-to-r from-teal-700 via-emerald-600 to-sky-600 dark:from-teal-300 dark:via-emerald-300 dark:to-sky-300 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-[#2E5A4C] via-[#3A6B5B] to-[#528372] dark:from-[#7FBFA8] dark:via-[#93CFC7] dark:to-[#8DB7C8] bg-clip-text text-transparent">
               decide together
             </span>{' '}
             with live polls.
@@ -241,13 +241,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <section className="lg:col-span-5 relative">
           <div
             aria-hidden="true"
-            className="absolute -inset-3 rounded-[36px] bg-gradient-to-tr from-teal-500/20 via-emerald-400/10 to-sky-500/20 blur-2xl pointer-events-none"
+            className="absolute -inset-3 rounded-[36px] bg-gradient-to-tr from-[#2E5A4C]/12 via-[#528372]/10 to-[#7FBFA8]/12 blur-2xl pointer-events-none"
           />
-          <div className="relative rounded-[28px] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/80 shadow-xl shadow-slate-900/5 dark:shadow-black/30 overflow-hidden">
+          <div className="relative rounded-[28px] bg-[#FFFFFF]/95 dark:bg-[#161D1B]/95 backdrop-blur-md border border-[#E4E6E1] dark:border-[#263430] shadow-xl shadow-black/5 dark:shadow-black/30 overflow-hidden">
             <div className="h-1 w-full sanvad-top-ribbon" />
-            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-[#ECEEE9] dark:border-[#24302C] flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-teal-600 to-sky-600 text-white flex items-center justify-center ring-2 ring-teal-500/20 shadow-xs">
+                <div className="w-10 h-10 rounded-full sanvad-accent-bg text-white flex items-center justify-center ring-2 ring-[#2E5A4C]/15 shadow-xs">
                   <Users className="w-5 h-5" />
                 </div>
                 <div>
@@ -298,9 +298,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               <div className="flex flex-col items-end">
-                <div className="rounded-2xl rounded-tr-sm sanvad-accent-bg px-3.5 py-2.5 text-sm flex items-end gap-2">
+                <div className="rounded-2xl rounded-tr-sm sanvad-bubble-sent px-3.5 py-2.5 text-sm flex items-end gap-2 shadow-xs">
                   <span>Villa locked! Sending photos soon</span>
-                  <CheckCheck className="w-4 h-4 text-sky-200 shrink-0" />
+                  <CheckCheck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                 </div>
               </div>
             </div>

@@ -431,7 +431,18 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
                 <>
                   <div className="flex flex-col items-center text-center">
                     <div className="relative">
-                      <Avatar src={groupPhoto} name={chat.name} size="xl" isGroup />
+                      <Avatar
+                        src={groupPhoto}
+                        name={chat.name}
+                        size="xl"
+                        isGroup
+                        onClick={
+                          groupPhoto
+                            ? () => onImageClick(groupPhoto, chat.name)
+                            : undefined
+                        }
+                        title="Tap to view group photo full screen"
+                      />
                       {canEditGroupInfo && (
                         <>
                           <button
@@ -591,6 +602,11 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
                                 size="sm"
                                 isOnline={online}
                                 showPresence
+                                onClick={
+                                  m.photoUrl
+                                    ? () => onImageClick(m.photoUrl, m.displayName)
+                                    : undefined
+                                }
                               />
                               <div className="min-w-0">
                                 <p className="text-sm font-medium truncate">
@@ -680,7 +696,31 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
                       size="xl"
                       isOnline={isUserRecentlyOnline(otherMember)}
                       showPresence
+                      onClick={
+                        otherMember?.photoUrl
+                          ? () =>
+                              onImageClick(
+                                otherMember.photoUrl,
+                                otherMember.displayName || 'Friend'
+                              )
+                          : undefined
+                      }
+                      title="Tap to view profile photo full screen"
                     />
+                    {otherMember?.photoUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onImageClick(
+                            otherMember.photoUrl,
+                            otherMember.displayName || 'Friend'
+                          )
+                        }
+                        className="text-[11px] font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+                      >
+                        Tap photo to view full screen
+                      </button>
+                    )}
                     <div>
                       <h4 className="text-lg font-bold">{otherMember?.displayName || 'Friend'}</h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">

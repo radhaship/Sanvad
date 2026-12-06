@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { handleSendFcmPush, type SendPushInput } from './server/fcmAdmin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -84,6 +85,14 @@ async function startServer() {
 
   app.get('/healthz', (_req: Request, res: Response) => {
     res.status(200).json({ ok: true });
+  });
+
+  app.post('/api/push/send', async (req: Request, res: Response) => {
+    const result = await handleSendFcmPush({
+      authorizationHeader: req.headers.authorization,
+      body: (req.body || {}) as SendPushInput,
+    });
+    res.status(result.status).json(result.payload);
   });
 
   app.post('/api/gemini/chat', async (req: Request, res: Response) => {

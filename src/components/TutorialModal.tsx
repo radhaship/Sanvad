@@ -3,24 +3,17 @@ import {
   Bell,
   BellRing,
   Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Download,
-  ExternalLink,
   Lock,
   MessageSquare,
   Mic,
-  Search,
-  Share,
-  Smartphone,
   Sparkles,
   Star,
   Video,
   Volume2,
   X,
 } from 'lucide-react';
-import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   getNotificationPermission,
   getSoundAlertsEnabled,
@@ -37,7 +30,7 @@ interface TutorialModalProps {
   onNotificationStateChange?: () => void;
 }
 
-const TOTAL_STEPS = 5;
+const TOTAL_STEPS = 3;
 
 export const TutorialModal: React.FC<TutorialModalProps> = ({
   userName,
@@ -46,7 +39,6 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
   onNotificationStateChange,
 }) => {
   const [step, setStep] = useState(0);
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [permState, setPermState] = useState(getNotificationPermission);
   const [soundOn, setSoundOn] = useState(getSoundAlertsEnabled);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -107,7 +99,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
 
         {/* Progress Bar */}
         <div className="px-5 pt-3 flex items-center gap-1.5 shrink-0">
-          {[0, 1, 2, 3, 4].map((idx) => (
+          {[0, 1, 2].map((idx) => (
             <button
               key={idx}
               type="button"
@@ -222,138 +214,6 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
           )}
 
           {step === 2 && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
-                  <Smartphone className="w-5 h-5" />
-                </span>
-                <div>
-                  <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                    Mobile me App Install Kaise Karein
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Bina Play Store ke seedhe Home Screen par install karein (bilkul free).
-                  </p>
-                </div>
-              </div>
-
-              {isInstalled ? (
-                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3.5 flex items-center gap-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
-                  <CheckCircle2 className="w-5 h-5 shrink-0" />
-                  <span>Badhai ho! Sanvad aapke device me pehle se installed hai.</span>
-                </div>
-              ) : isInstallable ? (
-                <div className="rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 p-4 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-teal-900 dark:text-teal-100">
-                      1-Tap Install Ready
-                    </p>
-                    <p className="text-xs text-teal-700 dark:text-teal-300">
-                      Abhi button dabakar Sanvad app install karein.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void install()}
-                    className="min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Install Now</span>
-                  </button>
-                </div>
-              ) : null}
-
-              <div className="space-y-2.5 text-xs">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
-                  <p className="font-bold text-slate-800 dark:text-slate-100">
-                    Android Phone (Google Chrome)
-                  </p>
-                  <ol className="space-y-1 text-slate-600 dark:text-slate-300 list-decimal list-inside">
-                    <li>Chrome me upar right side ke <strong>3 dots (⋮)</strong> menu par tap karein.</li>
-                    <li><strong>Install app</strong> ya <strong>Add to Home screen</strong> chunein.</li>
-                    <li><strong>Install</strong> par click karein — Sanvad icon Home Screen par aa jayega!</li>
-                  </ol>
-                </div>
-
-                <div
-                  className={`rounded-xl border p-3.5 space-y-1.5 ${
-                    isIOS
-                      ? 'border-teal-400 dark:border-teal-600 bg-teal-50/40 dark:bg-teal-950/20'
-                      : 'border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  <p className="font-bold text-slate-800 dark:text-slate-100">
-                    iPhone / iPad (Safari)
-                  </p>
-                  <ol className="space-y-1 text-slate-600 dark:text-slate-300 list-decimal list-inside">
-                    <li>
-                      Safari ke niche toolbar me{' '}
-                      <strong className="inline-flex items-center gap-1">
-                        Share <Share className="w-3.5 h-3.5 inline" />
-                      </strong>{' '}
-                      button par tap karein.
-                    </li>
-                    <li>Niche scroll karke <strong>Add to Home Screen</strong> par tap karein.</li>
-                    <li>Upar <strong>Add</strong> dabayein — ab Sanvad native app ki tarah khulega!</li>
-                  </ol>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                  <Download className="w-5 h-5" />
-                </span>
-                <div>
-                  <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                    APK File Kaise Banayein (PWABuilder)
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Agar aapko Android APK download karke kisi ko dena hai, to yeh simple step follow karein:
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 text-xs">
-                <ol className="space-y-2.5 text-slate-700 dark:text-slate-300 list-decimal list-inside">
-                  <li>
-                    Apne app ka live URL copy karein (jo browser address bar me hai).
-                  </li>
-                  <li>
-                    Apne phone ya computer par{' '}
-                    <a
-                      href="https://www.pwabuilder.com"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-teal-700 dark:text-teal-400 font-bold inline-flex items-center gap-0.5 underline"
-                    >
-                      <span>pwabuilder.com</span>
-                      <ExternalLink className="w-3 h-3 inline" />
-                    </a>{' '}
-                    website kholein.
-                  </li>
-                  <li>
-                    Wahan URL paste karke <strong>Start</strong> par click karein (yeh aapke PWA manifest ko detect karega).
-                  </li>
-                  <li>
-                    Jab analysis complete ho jaye, to <strong>Generate Android App (.apk)</strong> par click karein aur APK download kar lein!
-                  </li>
-                </ol>
-
-                <div className="rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 p-3 text-teal-900 dark:text-teal-100">
-                  <p className="font-semibold">Pro Tip:</p>
-                  <p className="text-[11px] mt-0.5 opacity-90">
-                    PWABuilder ek trusted official Microsoft tool hai jo kisi bhi modern PWA ko 2 minute me native Android APK me convert kar deta hai.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {step === 4 && (
             <div className="space-y-4">
               <div className="flex items-center gap-2.5">
                 <span className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">

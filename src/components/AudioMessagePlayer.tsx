@@ -75,8 +75,8 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
         onClick={() => void togglePlay()}
         className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
           onDarkBubble
-            ? 'bg-white text-teal-800 hover:bg-teal-50'
-            : 'bg-teal-700 text-white hover:bg-teal-800'
+            ? 'bg-[#2E5A4C] text-white hover:bg-[#24473C] dark:bg-[#EAF1ED] dark:text-[#162923] dark:hover:bg-[#DCEAE4]'
+            : 'bg-[#2E5A4C] text-white hover:bg-[#24473C]'
         }`}
         aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
       >
@@ -87,12 +87,12 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
         <div className="relative h-5 flex items-center">
           <div
             className={`w-full h-1.5 rounded-full overflow-hidden ${
-              onDarkBubble ? 'bg-white/25' : 'bg-slate-200 dark:bg-slate-700'
+              onDarkBubble ? 'bg-[#2E5A4C]/20 dark:bg-white/20' : 'bg-slate-200 dark:bg-slate-700'
             }`}
           >
             <div
               className={`h-full rounded-full transition-[width] duration-75 ${
-                onDarkBubble ? 'bg-white' : 'bg-teal-600 dark:bg-teal-400'
+                onDarkBubble ? 'bg-[#2E5A4C] dark:bg-[#7FBFA8]' : 'bg-[#2E5A4C] dark:bg-[#7FBFA8]'
               }`}
               style={{ width: `${progressPct}%` }}
             />
@@ -111,7 +111,7 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
 
         <div
           className={`flex items-center justify-between text-[11px] tabular-nums ${
-            onDarkBubble ? 'text-teal-50/90' : 'text-slate-500 dark:text-slate-400'
+            onDarkBubble ? 'text-[#455F56] dark:text-[#BDD4CA]' : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           <span className="inline-flex items-center gap-1">

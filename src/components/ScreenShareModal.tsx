@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { acquireBestDisplayStream, boostSenderVideoQuality } from '../lib/mediaQuality';
+import { getDataSaverEnabled } from '../lib/preferences';
 import {
   addCallIceCandidate,
   answerCallSession,
@@ -105,6 +107,8 @@ export const ScreenShareModal: React.FC<ScreenShareModalProps> = ({
     Array<{ viewerId: string; viewerName: string; viewerPhoto: string }>
   >([]);
   const [joining, setJoining] = useState(false);
+  const [dataSaverActive] = useState(getDataSaverEnabled);
+  const targetMaxBitrate = dataSaverActive ? 1_500_000 : 7_500_000;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -220,31 +224,7 @@ export const ScreenShareModal: React.FC<ScreenShareModalProps> = ({
   };
 
   const acquireDisplayStream = async (): Promise<MediaStream> => {
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-      throw new Error(
-        'Screen sharing is not supported in this browser. Please try Chrome, Edge, or Firefox on desktop.'
-      );
-    }
-
-    try {
-      return await navigator.mediaDevices.getDisplayMedia({
-        video: { cursor: 'always' } as MediaTrackConstraints,
-        audio: true,
-      });
-    } catch (err) {
-      // If user explicitly cancelled/denied permission, rethrow immediately
-      if (
-        err instanceof DOMException &&
-        (err.name === 'NotAllowedError' || err.name === 'AbortError')
-      ) {
-        throw err;
-      }
-      // Fallback to video-only screen share if system audio capture is unsupported
-      return await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: false,
-      });
-    }
+    return acquireBestDisplayStream({ dataSaver: dataSaverActive });
   };
 
   // Start outgoing screen share (1-on-1 or group)
@@ -305,6 +285,10 @@ export const ScreenShareModal: React.FC<ScreenShareModalProps> = ({
           singlePcRef.current = pc;
 
           stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+          void boostSenderVideoQuality(pc, {
+            maxBitrateBps: targetMaxBitrate,
+            contentHint: 'detail',
+          });
 
           const visiblePair: [string, string] = [currentUser.uid, shareState.target.uid];
           pc.onicecandidate = (event) => {
@@ -620,6 +604,10 @@ export const ScreenShareModal: React.FC<ScreenShareModalProps> = ({
 
           void (async () => {
             try {
+              await boostSenderVideoQuality(pc, {
+                maxBitrateBps: targetMaxBitrate,
+                contentHint: 'detail',
+              });
               const offer = await pc.createOffer();
               await pc.setLocalDescription(offer);
               if (closedRef.current) return;
@@ -967,6 +955,11 @@ export const ScreenShareModal: React.FC<ScreenShareModalProps> = ({
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                   {isOutgoing ? 'Sharing Screen' : 'Live Screen'}
                 </span>
+                {dataSaverActive && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-semibold">
+                    Data Saver
+                  </span>
+                )}
                 {connected && (
                   <span className="text-[11px] font-mono text-slate-400 tabular-nums">
                     {formatDuration(elapsedSec)}

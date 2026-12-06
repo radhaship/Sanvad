@@ -125,8 +125,8 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, isOwn }) 
         data-no-bubble-menu
         className={`mt-2 rounded-xl p-2.5 text-xs animate-pulse ${
           isOwn
-            ? 'bg-black/15 text-white/80'
-            : 'bg-slate-100 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400'
+            ? 'bg-[#2E5A4C]/10 text-[#3B544B] dark:bg-black/15 dark:text-white/80'
+            : 'bg-[#F4F3EF] dark:bg-[#1E2A26] text-slate-500 dark:text-slate-400'
         }`}
       >
         Loading link preview...
@@ -143,8 +143,8 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, isOwn }) 
         onClick={(e) => e.stopPropagation()}
         className={`mt-2 rounded-xl overflow-hidden border ${
           isOwn
-            ? 'bg-black/20 border-white/15 text-white'
-            : 'bg-slate-50 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
+            ? 'bg-white/65 border-[#2E5A4C]/15 text-[#1F2925] dark:bg-black/20 dark:border-white/15 dark:text-[#EAF1ED]'
+            : 'bg-[#F8F7F4] dark:bg-[#141D1A] border-[#E4E6E1] dark:border-[#263430] text-[#1F2925] dark:text-[#EAF1ED]'
         }`}
       >
         {playingInline ? (
@@ -199,7 +199,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, isOwn }) 
             <p className="text-xs font-bold leading-snug line-clamp-2">{data.title}</p>
             <p
               className={`text-[11px] mt-0.5 truncate ${
-                isOwn ? 'text-white/75' : 'text-slate-500 dark:text-slate-400'
+                isOwn ? 'text-[#4E6960] dark:text-white/75' : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               YouTube · {playingInline ? 'Playing in app' : 'Tap thumbnail to play'}
@@ -211,7 +211,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, isOwn }) 
             rel="noopener noreferrer"
             className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
               isOwn
-                ? 'bg-white/15 hover:bg-white/25 text-white'
+                ? 'bg-[#2E5A4C]/10 hover:bg-[#2E5A4C]/20 text-[#2E5A4C] dark:bg-white/15 dark:hover:bg-white/25 dark:text-white'
                 : 'bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
             }`}
             title="Open on YouTube"
@@ -233,8 +233,8 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, isOwn }) 
       onClick={(e) => e.stopPropagation()}
       className={`mt-2 block rounded-xl overflow-hidden border transition-colors ${
         isOwn
-          ? 'bg-black/20 hover:bg-black/25 border-white/15 text-white'
-          : 'bg-slate-50 hover:bg-slate-100/90 dark:bg-slate-900/80 dark:hover:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
+          ? 'bg-white/65 hover:bg-white/85 border-[#2E5A4C]/15 text-[#1F2925] dark:bg-black/20 dark:hover:bg-black/25 dark:border-white/15 dark:text-[#EAF1ED]'
+          : 'bg-[#F8F7F4] hover:bg-[#F1EFEA] dark:bg-[#141D1A] dark:hover:bg-[#18221F] border-[#E4E6E1] dark:border-[#263430] text-[#1F2925] dark:text-[#EAF1ED]'
       }`}
     >
       {data.image && !imgFailed && (
@@ -251,7 +251,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, isOwn }) 
       <div className="p-2.5 space-y-1">
         <div
           className={`flex items-center justify-between gap-2 text-[11px] ${
-            isOwn ? 'text-white/75' : 'text-slate-500 dark:text-slate-400'
+            isOwn ? 'text-[#4E6960] dark:text-white/75' : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           <span className="inline-flex items-center gap-1 truncate font-medium">
@@ -264,7 +264,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ url, isOwn }) 
         {data.description && (
           <p
             className={`text-[11px] leading-relaxed line-clamp-2 ${
-              isOwn ? 'text-white/80' : 'text-slate-600 dark:text-slate-300'
+              isOwn ? 'text-[#3F574F] dark:text-white/80' : 'text-slate-600 dark:text-slate-300'
             }`}
           >
             {data.description}

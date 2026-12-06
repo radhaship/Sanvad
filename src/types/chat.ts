@@ -118,6 +118,8 @@ export interface ChatMessage {
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
   pending?: boolean;
+  localStatus?: 'pending' | 'failed';
+  errorMessage?: string;
 }
 
 export interface StarredMessage {

@@ -79,7 +79,7 @@ export interface WallpaperPreset {
 }
 
 export const WALLPAPER_PRESETS: WallpaperPreset[] = [
-  { id: 'default', name: 'Teal Geometry', swatchClass: 'wallpaper-default' },
+  { id: 'default', name: 'Serene Mist', swatchClass: 'wallpaper-default' },
   { id: 'aurora', name: 'Mint Aurora', swatchClass: 'wallpaper-aurora' },
   { id: 'ocean', name: 'Ocean Waves', swatchClass: 'wallpaper-ocean' },
   { id: 'sunset', name: 'Amber Dusk', swatchClass: 'wallpaper-sunset' },
@@ -144,6 +144,51 @@ export function isLegacyEncryptedText(text: string): boolean {
   );
 }
 
+export function isOpaqueEncodedText(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (isLegacyEncryptedText(trimmed)) return true;
+  if (/^ENC[_:]/i.test(trimmed)) return true;
+  if (trimmed.includes('BEGIN PGP')) return true;
+  if (
+    trimmed.startsWith('{') &&
+    /"(ciphertext|encrypted|iv|salt|cipher|nonce)"\s*:/i.test(trimmed)
+  ) {
+    return true;
+  }
+  if (
+    trimmed.length >= 44 &&
+    !/\s/.test(trimmed) &&
+    !/^https?:\/\//i.test(trimmed) &&
+    /^[A-Za-z0-9+/=_-]+$/.test(trimmed)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function sanitizeChatPreviewText(
+  rawText: string | null | undefined,
+  type?: string
+): string {
+  const text = (rawText || '').trim();
+  if (isOpaqueEncodedText(text)) {
+    if (type === 'image' || type === 'audio' || type === 'file') {
+      return 'Media message';
+    }
+    return 'Encrypted message';
+  }
+  if (!text) {
+    if (type === 'image') return 'Shared a photo';
+    if (type === 'audio') return 'Voice message';
+    if (type === 'file') return 'Media message';
+    if (type === 'poll') return 'Group Poll';
+    if (type === 'meet') return 'Google Meet video call';
+    return '';
+  }
+  return text;
+}
+
 export function buildMessageReply(
   message: ChatMessage,
   senderNameOverride?: string
@@ -152,22 +197,23 @@ export function buildMessageReply(
     (senderNameOverride || message.senderName || 'Friend').trim(),
     LIMITS.DISPLAY_NAME_MAX
   );
+  const cleanText = sanitizeChatPreviewText(message.text, message.type);
   const rawPreview =
     message.type === 'image'
       ? message.viewOnce
         ? 'View-once photo'
-        : message.text.trim() || 'Shared a photo'
+        : isOpaqueEncodedText(message.text)
+        ? 'Media message'
+        : cleanText || 'Shared a photo'
       : message.type === 'audio'
       ? `Voice message (${formatAudioDuration(message.audioDuration)})`
       : message.type === 'file'
-      ? message.fileName?.trim() || 'Document'
+      ? message.fileName?.trim() || 'Media message'
       : message.type === 'poll'
-      ? message.text.trim() || 'Poll'
+      ? cleanText || 'Poll'
       : message.type === 'meet'
-      ? message.text.trim() || 'Google Meet video call'
-      : isLegacyEncryptedText(message.text)
-      ? 'Earlier encrypted message'
-      : message.text.trim();
+      ? cleanText || 'Google Meet video call'
+      : cleanText;
 
   return {
     messageId: message.id,
