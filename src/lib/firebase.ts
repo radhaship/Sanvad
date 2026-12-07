@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { initializeApp } from 'firebase/app';
 import {
+  browserPopupRedirectResolver,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
@@ -31,7 +32,10 @@ export const auth = (() => {
     return getAuth(app);
   }
   try {
-    return initializeAuth(app, { persistence: indexedDBLocalPersistence });
+    return initializeAuth(app, {
+      persistence: indexedDBLocalPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
   } catch {
     return getAuth(app);
   }
@@ -59,20 +63,18 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
-// Capture OAuth token/credential if returning from a redirect-based Google sign-in on web browsers
-if (!isNativeCapacitor()) {
-  void getRedirectResult(auth)
-    .then((result) => {
-      if (!result) return;
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      if (credential?.accessToken) {
-        cachedAccessToken = credential.accessToken;
-      }
-    })
-    .catch((err) => {
-      console.warn('Redirect sign-in result check:', err);
-    });
-}
+// Capture OAuth token/credential if returning from a redirect-based Google sign-in
+void getRedirectResult(auth, browserPopupRedirectResolver)
+  .then((result) => {
+    if (!result) return;
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
+    }
+  })
+  .catch((err) => {
+    console.warn('Redirect sign-in result check:', err);
+  });
 
 function isUserCanceledNativeAuth(error: unknown): boolean {
   const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
@@ -81,6 +83,16 @@ function isUserCanceledNativeAuth(error: unknown): boolean {
     msg.includes('12501') ||
     msg.includes('user dismissed') ||
     msg.includes('getcredentialcancellationexception')
+  );
+}
+
+function isNativePluginUnavailableError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    msg.includes('not implemented') ||
+    msg.includes('unimplemented') ||
+    msg.includes('unavailable') ||
+    msg.includes('plugin is not')
   );
 }
 
@@ -93,11 +105,7 @@ async function runNativeGoogleSignIn(scopes: string[] = []): Promise<UserCredent
       ...(scopes.length > 0 ? { scopes } : {}),
     });
   } catch (err) {
-    if (isUserCanceledNativeAuth(err)) {
-      throw err;
-    }
-    const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
-    if (msg.includes('not implemented') || msg.includes('unavailable')) {
+    if (isUserCanceledNativeAuth(err) || isNativePluginUnavailableError(err)) {
       throw err;
     }
     // Fallback to classic GoogleSignInClient picker on devices without Credential Manager credentials
@@ -108,12 +116,12 @@ async function runNativeGoogleSignIn(scopes: string[] = []): Promise<UserCredent
     });
   }
 
-  const idToken = nativeResult.credential?.idToken ?? null;
-  const accessToken = nativeResult.credential?.accessToken ?? null;
+  const idToken = nativeResult.credential?.idToken?.trim() || null;
+  const accessToken = nativeResult.credential?.accessToken?.trim() || null;
   if (!idToken && !accessToken) {
     throw new Error('Google Sign-In did not return a credential token. Please try again.');
   }
-  const credential = GoogleAuthProvider.credential(idToken, accessToken);
+  const credential = GoogleAuthProvider.credential(idToken ?? undefined, accessToken ?? undefined);
   return signInWithCredential(auth, credential);
 }
 
@@ -130,14 +138,14 @@ async function runSinglePopupSignIn(
       try {
         return await runNativeGoogleSignIn(scopes);
       } catch (err) {
-        if (isUserCanceledNativeAuth(err)) {
+        if (isUserCanceledNativeAuth(err) || !isNativePluginUnavailableError(err)) {
           throw err;
         }
-        console.warn('Native Google sign-in failed, falling back to web flow:', err);
+        console.warn('Native FirebaseAuthentication plugin unavailable, falling back to web flow:', err);
       }
     }
     try {
-      return await signInWithPopup(auth, provider);
+      return await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -147,7 +155,7 @@ async function runSinglePopupSignIn(
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
-        await signInWithRedirect(auth, provider);
+        await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
         return new Promise<UserCredential>(() => {});
       }
       throw err;
@@ -201,6 +209,9 @@ export function formatAuthError(error: unknown): string {
     message.includes('NoSuchAlgorithmException')
   ) {
     return `Android Google Sign-In needs SHA-1 fingerprint "${ANDROID_DEBUG_SHA1}" added in Firebase Console → Project Settings → Your apps → Android (com.sanvad.chat).`;
+  }
+  if (code === 'auth/argument-error' || message.includes('auth/argument-error')) {
+    return 'Google Sign-In configuration error (auth/argument-error). Please update to the latest app build and try again.';
   }
   if (code === 'auth/popup-closed-by-user' || message.includes('auth/popup-closed-by-user')) {
     return 'Sign-in window was closed before completing Google login. Please click again and finish signing in inside the popup (if popups are blocked in this preview, open the app in a new browser tab).';
