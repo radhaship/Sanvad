@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { initializeApp } from 'firebase/app';
 import {
@@ -95,6 +96,10 @@ async function runNativeGoogleSignIn(scopes: string[] = []): Promise<UserCredent
     if (isUserCanceledNativeAuth(err)) {
       throw err;
     }
+    const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+    if (msg.includes('not implemented') || msg.includes('unavailable')) {
+      throw err;
+    }
     // Fallback to classic GoogleSignInClient picker on devices without Credential Manager credentials
     nativeResult = await FirebaseAuthentication.signInWithGoogle({
       skipNativeAuth: true,
@@ -120,8 +125,16 @@ async function runSinglePopupSignIn(
     return inFlightSignIn;
   }
   const promise = (async () => {
-    if (isNativeCapacitor()) {
-      return runNativeGoogleSignIn(scopes);
+    const hasNativeAuthPlugin = isNativeCapacitor() && Capacitor.isPluginAvailable('FirebaseAuthentication');
+    if (hasNativeAuthPlugin) {
+      try {
+        return await runNativeGoogleSignIn(scopes);
+      } catch (err) {
+        if (isUserCanceledNativeAuth(err)) {
+          throw err;
+        }
+        console.warn('Native Google sign-in failed, falling back to web flow:', err);
+      }
     }
     try {
       return await signInWithPopup(auth, provider);
@@ -163,7 +176,7 @@ export async function signInWithGoogleForApp(): Promise<{
 }
 
 export async function signOutUser(): Promise<void> {
-  if (isNativeCapacitor()) {
+  if (isNativeCapacitor() && Capacitor.isPluginAvailable('FirebaseAuthentication')) {
     await FirebaseAuthentication.signOut().catch(() => undefined);
   }
   await signOut(auth);
